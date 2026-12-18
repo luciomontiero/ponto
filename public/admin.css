@@ -86,3 +86,70 @@ tbody tr:hover{background:#fafbfe}
 .admin-account-form input:focus,.admin-account-form select:focus{border-color:#7e9aff;outline:none;box-shadow:0 0 0 3px #315efb14}
 .admin-account-form .button{justify-self:start}
 @media(max-width:560px){.admin-account-form{grid-template-columns:1fr}.admin-account-form .button{width:100%}}
+html{scroll-behavior:smooth;scroll-padding-top:92px}
+body{background:linear-gradient(180deg,#f7f9fd 0,#f1f4f8 260px);color:#17243a}
+.topbar{z-index:20;backdrop-filter:saturate(150%) blur(12px)}
+.topbar nav{gap:5px}
+.topbar nav>a{padding:8px 10px;border-radius:8px;transition:background .16s ease,color .16s ease}
+.topbar nav>a:hover{background:#f1f5ff;color:#315eea}
+.topbar nav form{flex:0 0 auto}
+.topbar nav .logout-link{padding:8px 10px;border-radius:8px;transition:background .16s ease,color .16s ease}
+.topbar nav .logout-link:hover{background:#fff1f0;color:#b43b35}
+.container{padding-bottom:64px}
+.welcome h1{font-size:clamp(25px,3vw,32px);line-height:1.2}
+.welcome>.muted,.welcome>div>.muted{max-width:780px;line-height:1.7}
+.panel,.stat{border-radius:16px;box-shadow:0 8px 26px rgba(27,42,66,.045)}
+.panel{padding:clamp(18px,2.4vw,26px)}
+.stat{min-height:116px;transition:transform .16s ease,box-shadow .16s ease}
+.stats{align-items:stretch}
+.section-head{padding-bottom:2px}
+.section-head h2{line-height:1.35}
+.button{min-height:40px;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease}
+.button:active{transform:translateY(0)}
+.button:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.secondary{background:#fff}
+.primary:focus-visible,.secondary:focus-visible,.logout-link:focus-visible,.topbar nav>a:focus-visible{outline:3px solid rgba(49,94,234,.25);outline-offset:2px}
+input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea{font-family:'DM Sans',sans-serif;color:#17243a}
+input:not([type=hidden]):not([type=checkbox]):not([type=radio]):focus,select:focus,textarea:focus{outline:none;border-color:#7893f2;box-shadow:0 0 0 3px rgba(49,94,234,.11)}
+input::placeholder,textarea::placeholder{color:#9aa5b5}
+input[type=checkbox],input[type=radio]{accent-color:#315eea}
+textarea{resize:vertical}
+label{line-height:1.45}
+.table-wrap{overflow:auto;overscroll-behavior-x:contain;border-radius:12px}
+table{min-width:100%}
+thead{position:sticky;top:0;z-index:1}
+th{background:#f7f9fc;white-space:nowrap}
+td{line-height:1.5}
+tbody tr{transition:background .14s ease}
+tbody tr:hover{background:#f7f9ff}
+.notice{padding:13px 15px;border-radius:11px;line-height:1.6}
+.notice.ok{color:#176b4c;background:#eef9f3}
+.notice.error{color:#a93530;background:#fff3f1}
+.notice.info{color:#31558d;background:#f0f5ff}
+.badge{line-height:1.35}
+a{transition:color .16s ease}
+@media(max-width:760px){
+    html{scroll-padding-top:78px}
+    .topbar{gap:10px;padding:0 14px}
+    .topbar .brand{flex:0 0 auto;gap:8px}
+    .topbar nav{min-width:0;max-width:calc(100vw - 165px);flex:0 1 auto;overflow-x:auto;gap:4px;scrollbar-width:none;overscroll-behavior-x:contain}
+    .topbar nav::-webkit-scrollbar{display:none}
+    .topbar nav>a{display:inline-flex;flex:0 0 auto;padding:8px}
+    .topbar nav a:nth-child(1),.topbar nav a:nth-child(2){display:inline-flex}
+    .topbar nav form{position:sticky;right:0;z-index:2;padding:0 4px 0 8px;background:rgba(255,255,255,.96)}
+    .topbar nav .logout-link{white-space:nowrap}
+    .container{padding-bottom:42px}
+    .panel{padding:18px 16px}
+    .section-head{gap:12px}
+}
+@media(max-width:420px){
+    .topbar{padding:0 10px}
+    .topbar .brand{gap:7px;font-size:13px}
+    .topbar .brand small{font-size:8px;letter-spacing:.8px}
+    .topbar .smallmark{width:34px;height:34px;border-radius:10px}
+    .topbar nav{max-width:calc(100vw - 150px)}
+    .topbar nav>a,.topbar nav .logout-link{font-size:11px}
+    .panel{padding:16px 13px}
+    .section-head h2{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.stat,.button,.topbar nav>a,tbody tr{transition:none}}
