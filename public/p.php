@@ -4,7 +4,7 @@ require_once __DIR__ . '/../includes/waha.php';
 
 $token = (string)($_GET['t'] ?? $_POST['t'] ?? '');
 $validToken = preg_match('/^[a-f0-9]{64}$/', $token) === 1;
-$stmt = db()->prepare("SELECT r.*,e.name,e.phone,e.pin_hash,e.waha_chat_id FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.token=? AND r.status='Solicitado' AND r.registrado_em IS NULL");
+$stmt = db()->prepare("SELECT r.*,e.name,e.phone,e.pin_hash FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.token=? AND r.status='Solicitado' AND r.registrado_em IS NULL");
 $stmt->execute([$validToken ? $token : '']);
 $request = $stmt->fetch();
 $message = '';
@@ -80,7 +80,7 @@ if (!$request) {
                     ];
                     db()->prepare('DELETE FROM token_pin_attempts WHERE token_hash=?')->execute([hash('sha256', $token)]);
                     $confirmation = sprintf('Marcação registrada: %s, %s, %s às %s. Protocolo %d.', $receipt['name'], $receipt['event'], $receipt['date'], $receipt['time'], $protocol);
-                    $sent = wahaSendText($request['phone'], $confirmation, $request['waha_chat_id']);
+                    $sent = wahaSendText($request['phone'], $confirmation);
                     if (!$sent['ok']) {
                         $logDir = dirname(__DIR__) . '/storage';
                         if (!is_dir($logDir)) mkdir($logDir, 0770, true);

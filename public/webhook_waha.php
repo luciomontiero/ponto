@@ -13,7 +13,7 @@ if ($secret === '' || !hash_equals($secret, $provided)) {
 
 $body = file_get_contents('php://input');
 $event = json_decode($body === false ? '' : $body, true);
-if (!is_array($event) || ($event['event'] ?? '') !== 'message') {
+if (!is_array($event) || !in_array(($event['event'] ?? ''), ['message', 'message.any'], true)) {
     http_response_code(202);
     echo json_encode(['status' => 'ignored']);
     exit;

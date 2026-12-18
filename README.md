@@ -1,7 +1,7 @@
 <<<<<<< HEAD
 # Ponto Jornada
 
-Sistema de jornada em PHP 8, MySQL e JavaScript puro. Os horários da escala geram solicitações automaticamente; o funcionário recebe no WhatsApp um link individual e confirma a marcação em uma página do sistema. Cada registro confirmado recebe protocolo sequencial, hash de auditoria, origem, horário do servidor, IP e user-agent. Gestores também podem registrar manualmente com justificativa.
+Sistema de jornada em PHP 8, MySQL e JavaScript puro. Os horários da escala geram solicitações automaticamente; o funcionário recebe uma mensagem no WhatsApp e confirma respondendo `1`. Cada registro confirmado recebe protocolo sequencial, hash de auditoria, origem e horário do servidor. Gestores também podem registrar manualmente com justificativa.
 
 ## Subir com Docker Compose
 
@@ -28,7 +28,7 @@ Sistema de jornada em PHP 8, MySQL e JavaScript puro. Os horários da escala ger
 1. Abra `http://129.121.37.200:3000/dashboard/` e entre com `WAHA_DASHBOARD_USERNAME` e `WAHA_DASHBOARD_PASSWORD` do `.env`. A chave `WAHA_API_KEY` autentica as chamadas da API.
 2. Na sessão definida por `WAHA_SESSION` (padrão `default`), solicite a conexão/QR Code e leia-o no WhatsApp do telefone dedicado: **Aparelhos conectados → Conectar aparelho**.
 3. Aguarde a sessão ficar `WORKING`. O painel mostra o estado da sessão e o cron mantém as solicitações na fila quando o WAHA estiver offline.
-4. Cadastre telefone com DDI e DDD e configure a escala. Por padrão, o sistema consulta `contacts/check-exists` no WAHA e usa o `chatId` retornado. Se necessário, informe um `chatId` manual no cadastro do funcionário (formato `números@c.us` ou `números@lid`); ele terá prioridade sobre a busca pelo telefone. O cron executa a cada minuto; solicitações vencidas são enviadas com link `APP_URL/p.php?t=...`. O token expira após `TOKEN_MINUTOS` (padrão 15) e pode ser usado uma única vez.
+4. Cadastre o telefone correto com DDI e DDD e configure a escala. Cada envio resolve o `chatId` a partir do telefone do funcionário selecionado; números inválidos ou não encontrados no WAHA não recebem mensagem. O cron executa a cada minuto e envia as solicitações vencidas pelo WhatsApp; o ponto só é atualizado quando o funcionário responde `1`, dentro do prazo `TOKEN_MINUTOS` (padrão 15).
 5. Opcionalmente, configure `PIN_OBRIGATORIO=true` e cadastre um PIN pessoal para cada funcionário no painel. Após cinco PINs incorretos, o link é bloqueado.
 
 Se a aplicação estiver atrás de proxy HTTPS, encaminhe o cabeçalho `X-Forwarded-Proto: https`. A porta pública do WAHA exige API key e o webhook interno exige segredo. O dashboard informado usa HTTP sem TLS: usuário, senha e QR de sessão podem ser interceptados na rede. Restrinja a porta 3000 no firewall e prefira um proxy HTTPS com autenticação quando possível.
@@ -39,7 +39,7 @@ Se a aplicação estiver atrás de proxy HTTPS, encaminhe o cabeçalho `X-Forwar
 - Gere relatório em tela ou CSV no painel. CSV usa UTF-8 com BOM e `;` como separador.
 - Para receber no WhatsApp o relatório dos últimos sete dias, salve o telefone do gestor no painel e envie `relatório` para a sessão WAHA.
 - Para reenfileirar uma solicitação, use o botão **Reenviar** no painel. O token anterior é invalidado.
-- Em **Solicitar registro pelo WhatsApp**, selecione funcionário/telefone e etapa. A mensagem pede resposta `1`; essa resposta registra o ponto oficialmente com protocolo e origem “WhatsApp (resposta)”. Sem resposta, nenhuma marcação é criada; o pedido expira conforme `TOKEN_MINUTOS`. O botão exige confirmação porque a resposta gera um registro real.
+- As solicitações automáticas da escala e as enviadas em **Solicitar registro pelo WhatsApp** pedem resposta `1`. Essa resposta registra o ponto oficialmente com protocolo e origem “WhatsApp (resposta)”. Sem resposta, nenhuma marcação é criada; o pedido expira conforme `TOKEN_MINUTOS`. O botão avulso exige confirmação porque a resposta gera um registro real.
 - Uma marcação manual exige justificativa e fica registrada em `ajustes_ponto`; o registro original confirmado não é sobrescrito nem apagado.
 - Mantenha o registro manual como plano B para indisponibilidade, perda de acesso ou recusa do WhatsApp.
 - Para parar os serviços sem apagar dados: `docker compose down`. Não use `docker compose down -v`, pois isso remove os volumes persistentes.

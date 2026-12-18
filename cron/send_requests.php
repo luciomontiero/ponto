@@ -49,6 +49,22 @@ try {
         if ($expire->rowCount()) $log('Solicitação ' . $request['id'] . ' expirada; funcionário ' . $request['employee_id'] . ', etapa ' . $request['event_type'] . '.');
     }
 
+    $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Expirado' WHERE status='Aguardando' AND expires_at<=NOW()")->execute();
+    $expiredReplies = $pdo->prepare("
+        UPDATE time_requests r
+        JOIN (
+            SELECT employee_id,work_date,event_type,MAX(id) AS confirmation_id
+            FROM whatsapp_reply_confirmations
+            GROUP BY employee_id,work_date,event_type
+        ) latest
+          ON latest.employee_id=r.employee_id AND latest.work_date=r.work_date AND latest.event_type=r.event_type
+        JOIN whatsapp_reply_confirmations c ON c.id=latest.confirmation_id AND c.status='Expirado'
+        SET r.status='Expirado',r.token=NULL
+        WHERE r.status='Solicitado' AND r.registrado_em IS NULL AND r.enviado_em IS NOT NULL
+    ");
+    $expiredReplies->execute();
+    if ($expiredReplies->rowCount()) $log('Solicitações sem resposta expiradas: ' . $expiredReplies->rowCount() . '.');
+
     $session = wahaSessionStatus();
     if (!$session['ok'] || $session['status'] !== 'WORKING') {
         $reason = $session['error'] ?? 'sessão WAHA status=' . $session['status'];

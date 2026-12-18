@@ -76,7 +76,7 @@ services:
       WHATSAPP_SWAGGER_PASSWORD: ${WHATSAPP_SWAGGER_PASSWORD:?Defina WHATSAPP_SWAGGER_PASSWORD no .env}
       WHATSAPP_DEFAULT_SESSION: ${WAHA_SESSION:-default}
       WHATSAPP_HOOK_URL: "http://web/webhook_waha.php?token=${WAHA_WEBHOOK_TOKEN:?Defina WAHA_WEBHOOK_TOKEN no .env}"
-      WHATSAPP_HOOK_EVENTS: message
+      WHATSAPP_HOOK_EVENTS: message,message.any
       TZ: ${TZ:-America/Sao_Paulo}
     ports:
       - "${WAHA_BIND_IP:-0.0.0.0}:3000:3000"
