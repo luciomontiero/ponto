@@ -21,17 +21,17 @@ Sistema de jornada em PHP 8, MySQL e JavaScript puro. Os horários da escala ger
    ```
 
    A senha é solicitada sem ser exibida e deve ter ao menos 12 caracteres. O banco existente e as contas de administrador existentes são preservados.
-5. Acesse o painel no domínio configurado ou `http://localhost:8000` para teste local. O dashboard WAHA fica em `http://129.121.37.200:3000/dashboard/`, protegido pelas credenciais `WAHA_DASHBOARD_USERNAME` e `WAHA_DASHBOARD_PASSWORD`.
+5. Acesse o painel no domínio configurado ou `http://localhost:8000` para teste local. O dashboard WAHA fica restrito à VPS na porta local 3001; acesse por túnel SSH conforme abaixo.
 
 ## Conectar o WhatsApp ao WAHA
 
-1. Abra `http://129.121.37.200:3000/dashboard/` e entre com `WAHA_DASHBOARD_USERNAME` e `WAHA_DASHBOARD_PASSWORD` do `.env`. A chave `WAHA_API_KEY` autentica as chamadas da API.
+1. Na sua máquina, abra um túnel com `ssh -L 3001:127.0.0.1:3001 usuario@IP_DA_VPS` e acesse `http://localhost:3001/dashboard/`. Entre com `WAHA_DASHBOARD_USERNAME` e `WAHA_DASHBOARD_PASSWORD` do `.env`. A chave `WAHA_API_KEY` autentica as chamadas da API.
 2. Na sessão definida por `WAHA_SESSION` (padrão `default`), solicite a conexão/QR Code e leia-o no WhatsApp do telefone dedicado: **Aparelhos conectados → Conectar aparelho**.
 3. Aguarde a sessão ficar `WORKING`. O painel mostra o estado da sessão e o cron mantém as solicitações na fila quando o WAHA estiver offline.
 4. Cadastre o telefone correto com DDI e DDD e configure a escala. Cada envio resolve o `chatId` a partir do telefone do funcionário selecionado; números inválidos ou não encontrados no WAHA não recebem mensagem. O cron executa a cada minuto e envia as solicitações vencidas pelo WhatsApp; o ponto só é atualizado quando o funcionário responde `1`, dentro do prazo `TOKEN_MINUTOS` (padrão 15).
 5. Opcionalmente, configure `PIN_OBRIGATORIO=true` e cadastre um PIN pessoal para cada funcionário no painel. Após cinco PINs incorretos, o link é bloqueado.
 
-Se a aplicação estiver atrás de proxy HTTPS, encaminhe o cabeçalho `X-Forwarded-Proto: https`. A porta pública do WAHA exige API key e o webhook interno exige segredo. O dashboard informado usa HTTP sem TLS: usuário, senha e QR de sessão podem ser interceptados na rede. Restrinja a porta 3000 no firewall e prefira um proxy HTTPS com autenticação quando possível.
+Se a aplicação estiver atrás de proxy HTTPS, encaminhe o cabeçalho `X-Forwarded-Proto: https`. O WAHA e o banco não ficam expostos diretamente à internet; o webhook usa a rede interna Docker e exige segredo.
 
 ## Operação e auditoria
 
