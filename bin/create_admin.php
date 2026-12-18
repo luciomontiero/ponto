@@ -10,6 +10,6 @@ $password = trim((string)fgets(STDIN));
 if (!empty($stty)) shell_exec('stty ' . escapeshellarg(trim($stty)));
 fwrite(STDOUT, "\n");
 if (strlen($password) < 12) { fwrite(STDERR, "A senha deve ter no mínimo 12 caracteres.\n"); exit(1); }
-$stmt = db()->prepare('INSERT INTO admins (username,password_hash) VALUES (?,?)');
+$stmt = db()->prepare("INSERT INTO admins (username,password_hash,role) VALUES (?,?,'rh')");
 try { $stmt->execute([$user, password_hash($password, PASSWORD_DEFAULT)]); fwrite(STDOUT, "Administrador criado.\n"); }
 catch (PDOException $e) { fwrite(STDERR, "Não foi possível criar a conta. Verifique se o usuário já existe e se o banco está configurado.\n"); exit(1); }

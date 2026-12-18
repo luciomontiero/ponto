@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../includes/hr.php';
 require_once __DIR__ . '/../includes/waha.php';
-requireLogin();
+requireRole('rh');
 
 $pdo = db();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -15,9 +16,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($name === '' || strlen(preg_replace('/\D+/', '', $phone)) < 10) throw new RuntimeException('Informe o nome e um telefone com DDI e DDD.');
             if (filter_var(envv('PIN_OBRIGATORIO', 'false'), FILTER_VALIDATE_BOOLEAN) && strlen($pin) < 4) throw new RuntimeException('Cadastre um PIN de pelo menos 4 dígitos para o funcionário.');
             if ($pin !== '' && !preg_match('/^\d{4,20}$/', $pin)) throw new RuntimeException('O PIN deve conter de 4 a 20 dígitos.');
+            $pdo->beginTransaction();
             $stmt = $pdo->prepare('INSERT INTO employees(name,phone,active,pin_hash) VALUES(?,?,?,?)');
             $stmt->execute([$name, $phone, isset($_POST['active']) ? 1 : 0, $pin === '' ? null : password_hash($pin, PASSWORD_DEFAULT)]);
-            auditLog('funcionario_criado', 'Funcionário ID ' . $pdo->lastInsertId());
+            $employeeId = (int)$pdo->lastInsertId();
+            ensureEmployeeDocumentChecklist($pdo, $employeeId);
+            auditLog('funcionario_criado', 'Funcionário ID ' . $employeeId);
+            $pdo->commit();
             flash('Funcionário cadastrado.');
         } elseif ($action === 'set_pin') {
             $id = (int)($_POST['employee_id'] ?? 0);
@@ -45,17 +50,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$result['ok']) {
                 throw new RuntimeException('Falha no pedido de confirmação do WhatsApp: ' . $result['error']);
             }
-            flash('Pedido enviado para ' . $result['name'] . ' (' . $result['event'] . '). Responder 1 registra o ponto oficialmente; expira em ' . $result['expires_in'] . ' minutos.');
+            flash('Pedido enviado para ' . $result['name'] . ' (' . $result['event'] . '). O funcionário precisa compartilhar a localização atual e responder 1; expira em ' . $result['expires_in'] . ' minutos.');
         } elseif ($action === 'toggle') {
             $id = (int)($_POST['id'] ?? 0);
-            $pdo->prepare('UPDATE employees SET active=1-active WHERE id=?')->execute([$id]);
-            auditLog('situacao_funcionario_alterada', 'Funcionário ID ' . $id);
-            flash('Situação do funcionário atualizada.');
+            if ($id < 1) throw new RuntimeException('Funcionário inválido.');
+            $lockName = 'wa-employee-' . $id;
+            $lock = $pdo->prepare('SELECT GET_LOCK(?,15)');
+            $lock->execute([$lockName]);
+            if ((int)$lock->fetchColumn() !== 1) throw new RuntimeException('Não foi possível bloquear os envios deste funcionário. Tente novamente.');
+            try {
+                $pdo->beginTransaction();
+                $find = $pdo->prepare('SELECT active FROM employees WHERE id=? FOR UPDATE');
+                $find->execute([$id]);
+                $active = $find->fetchColumn();
+                if ($active === false) throw new RuntimeException('Funcionário não encontrado.');
+                if ((int)$active === 1) {
+                    $pdo->prepare('UPDATE employees SET active=0 WHERE id=?')->execute([$id]);
+                    $pdo->prepare("UPDATE time_requests SET status='Cancelado',token=NULL,token_expira=NULL WHERE employee_id=? AND registrado_em IS NULL AND status IN ('Solicitado','Expirado')")->execute([$id]);
+                    $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND status='Aguardando'")->execute([$id]);
+                    $pdo->prepare('DELETE FROM schedules WHERE employee_id=?')->execute([$id]);
+                    auditLog('funcionario_desativado_solicitacoes_canceladas', 'Funcionário ID ' . $id);
+                    flash('Funcionário desativado; escalas recorrentes, solicitações pendentes e confirmações foram canceladas.');
+                } else {
+                    $pdo->prepare('UPDATE employees SET active=1 WHERE id=?')->execute([$id]);
+                    auditLog('funcionario_ativado', 'Funcionário ID ' . $id);
+                    flash('Funcionário ativado. Cadastre novamente a escala para retomar os envios automáticos.');
+                }
+                $pdo->commit();
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $error;
+            } finally {
+                $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                $release->execute([$lockName]);
+            }
         } elseif ($action === 'schedule') {
             $id = (int)($_POST['employee_id'] ?? 0);
             $days = $_POST['weekdays'] ?? [];
             $times = [trim((string)($_POST['start_time'] ?? '')), trim((string)($_POST['lunch_start'] ?? '')), trim((string)($_POST['lunch_end'] ?? '')), trim((string)($_POST['end_time'] ?? ''))];
             if (!$id || !is_array($days) || !$days) throw new RuntimeException('Preencha funcionário, dias e os quatro horários.');
+            $active = $pdo->prepare('SELECT id FROM employees WHERE id=? AND active=1');
+            $active->execute([$id]);
+            if (!$active->fetchColumn()) throw new RuntimeException('Não é possível cadastrar escala para funcionário inativo.');
             foreach ($times as $time) if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) throw new RuntimeException('Horários inválidos.');
             if ($times[0] >= $times[1] || $times[1] >= $times[2] || $times[2] >= $times[3]) throw new RuntimeException('A ordem deve ser início, saída para almoço, volta do almoço e fim.');
             $upsert = $pdo->prepare('INSERT INTO schedules(employee_id,weekday,start_time,lunch_start,lunch_end,end_time) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE start_time=VALUES(start_time),lunch_start=VALUES(lunch_start),lunch_end=VALUES(lunch_end),end_time=VALUES(end_time)');
@@ -76,9 +112,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $existing = $pdo->prepare('SELECT id,status,registrado_em FROM time_requests WHERE employee_id=? AND work_date=? AND event_type=? FOR UPDATE');
             $existing->execute([$employeeId, date('Y-m-d'), $type]);
             $row = $existing->fetch();
-            if ($row && $row['status'] === 'Ativo') throw new RuntimeException('Esta marcação já foi registrada hoje.');
+            if ($row && ($row['status'] === 'Ativo' || $row['registrado_em'] !== null)) throw new RuntimeException('Esta marcação já foi registrada hoje.');
+            $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND work_date=? AND event_type=? AND status='Aguardando'")
+                ->execute([$employeeId, date('Y-m-d'), $type]);
             if ($row) {
-                $pdo->prepare("UPDATE time_requests SET status='Solicitado',token=NULL,token_expira=NULL,enviado_em=NULL,tentativas_envio=0,erro_envio=NULL,whatsapp_status='pendente',whatsapp_error=NULL,requested_at=NOW(),horario_previsto=NOW() WHERE id=?")->execute([$row['id']]);
+                $pdo->prepare("UPDATE time_requests SET status='Solicitado',token=NULL,token_expira=NULL,enviado_em=NULL,tentativas_envio=0,erro_envio=NULL,whatsapp_status='pendente',whatsapp_error=NULL,location_latitude=NULL,location_longitude=NULL,location_received_at=NULL,requested_at=NOW(),horario_previsto=NOW() WHERE id=?")->execute([$row['id']]);
                 $requestId = (int)$row['id'];
             } else {
                 $insert = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,requested_at,horario_previsto) VALUES(?,?,?,'Solicitado',NOW(),NOW())");
@@ -90,10 +128,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash('Solicitação adicionada à fila de envio do WAHA.');
         } elseif ($action === 'resend') {
             $id = (int)($_POST['request_id'] ?? 0);
-            $stmt = $pdo->prepare("UPDATE time_requests SET status='Solicitado',token=NULL,token_expira=NULL,enviado_em=NULL,tentativas_envio=0,erro_envio=NULL,whatsapp_status='pendente',whatsapp_error=NULL,requested_at=NOW(),horario_previsto=NOW() WHERE id=? AND status IN ('Solicitado','Expirado') AND registrado_em IS NULL");
+            $pdo->beginTransaction();
+            $find = $pdo->prepare("SELECT r.employee_id,r.work_date,r.event_type FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.id=? AND e.active=1 AND r.status IN ('Solicitado','Expirado') AND r.registrado_em IS NULL FOR UPDATE");
+            $find->execute([$id]);
+            $request = $find->fetch();
+            if (!$request) throw new RuntimeException('Solicitação não encontrada, funcionário inativo ou já registrada.');
+            $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND work_date=? AND event_type=? AND status='Aguardando'")
+                ->execute([$request['employee_id'], $request['work_date'], $request['event_type']]);
+            $stmt = $pdo->prepare("UPDATE time_requests SET status='Solicitado',token=NULL,token_expira=NULL,enviado_em=NULL,tentativas_envio=0,erro_envio=NULL,whatsapp_status='pendente',whatsapp_error=NULL,location_latitude=NULL,location_longitude=NULL,location_received_at=NULL,requested_at=NOW(),horario_previsto=NOW() WHERE id=? AND status IN ('Solicitado','Expirado') AND registrado_em IS NULL");
             $stmt->execute([$id]);
             if ($stmt->rowCount() !== 1) throw new RuntimeException('Solicitação não encontrada ou já registrada.');
             auditLog('solicitacao_reenviada', 'Solicitação ID ' . $id);
+            $pdo->commit();
             flash('Solicitação colocada novamente na fila do WAHA.');
         } elseif ($action === 'manual_register') {
             $employeeId = (int)($_POST['employee_id'] ?? 0);
@@ -158,12 +204,12 @@ $wahaStatus = wahaSessionStatus();
 $myPhone = $pdo->prepare('SELECT phone FROM admins WHERE id=?');
 $myPhone->execute([(int)$_SESSION['admin_id']]);
 $managerPhone = (string)($myPhone->fetchColumn() ?: '');
-?><!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ponto Jornada · Painel</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="admin.css"><script defer src="app.js"></script></head><body><header class="topbar"><a class="brand" href="index.php"><span class="brand-mark smallmark">PJ</span><span>Ponto Jornada<small>CONTROLE DE JORNADA</small></span></a><nav><a href="#funcionarios">Funcionários</a><a href="#escala">Escalas</a><a href="#relatorios">Relatórios</a><form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><button class="logout-link">Sair</button></form></nav></header><main class="container"><section class="welcome"><div><p class="eyebrow">PAINEL ADMINISTRATIVO · <?=e(date('d/m/Y'))?></p><h1>Controle de ponto</h1><p class="muted">Solicitações automáticas na escala e confirmação pelo funcionário.</p></div><div class="today-chip"><span class="pulse"></span>WAHA: <strong><?=e($wahaStatus['status'])?></strong></div></section>
+?><!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ponto Jornada · Painel</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="admin.css"><script defer src="app.js"></script></head><body><header class="topbar"><a class="brand" href="index.php"><span class="brand-mark smallmark">PJ</span><span>Ponto Jornada<small>CONTROLE DE JORNADA</small></span></a><nav><a href="#funcionarios">Funcionários</a><a href="#escala">Escalas</a><a href="appointments.php">Agendamentos</a><a href="documents.php">Documentos</a><a href="supervisors.php">Supervisores</a><a href="#relatorios">Relatórios</a><form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><button class="logout-link">Sair</button></form></nav></header><main class="container"><section class="welcome"><div><p class="eyebrow">PAINEL ADMINISTRATIVO · <?=e(date('d/m/Y'))?></p><h1>Controle de ponto</h1><p class="muted">Solicitações automáticas na escala e confirmação pelo funcionário.</p></div><div class="today-chip"><span class="pulse"></span>WAHA: <strong><?=e($wahaStatus['status'])?></strong></div></section>
 <?php if ($notice): ?><div class="notice <?=e($notice[1])?>"><?=e($notice[0])?></div><?php endif; ?>
 <section class="stats"><article class="stat"><span>Funcionários ativos</span><strong><?=count(array_filter($employees, static fn($employee) => (int)$employee['active'] === 1))?></strong><small>com cadastro no sistema</small></article><article class="stat"><span>Solicitações pendentes hoje</span><strong><?=$counts['requested']?></strong><small>aguardando confirmação</small></article><article class="stat"><span>Marcações confirmadas hoje</span><strong><?=$counts['active']?></strong><small>com protocolo</small></article></section>
 <?php if (!$wahaStatus['ok'] || $wahaStatus['status'] !== 'WORKING'): ?><div class="notice error">WAHA não está pronto para enviar. A fila será mantida. Verifique a sessão no painel do WAHA e conecte o QR Code.</div><?php endif; ?>
 <section class="panel"><div class="section-head"><div><p class="eyebrow">WHATSAPP</p><h2>Telefone do gestor</h2><p class="muted">Somente números cadastrados de gestores podem pedir “relatório” pelo WhatsApp.</p></div></div><form method="post" class="form-grid"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="manager_phone"><label>Seu WhatsApp<input name="phone" value="<?=e($managerPhone)?>" placeholder="+55 34 99999-9999"></label><button class="button secondary align-end">Salvar número</button></form></section>
-<section class="panel"><div class="section-head"><div><p class="eyebrow">CONFIRMAÇÃO PELO WHATSAPP</p><h2>Solicitar registro pelo WhatsApp</h2><p class="muted">O destino é o telefone do funcionário selecionado. A mensagem informa a etapa; responder 1 cria uma marcação oficial com protocolo. Se não responder, nada é registrado.</p></div></div><form method="post" class="form-grid" data-confirm="A resposta 1 registrará oficialmente a etapa escolhida para o funcionário selecionado. Continuar?"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="test_whatsapp"><label>Funcionário / telefone<select name="employee_id" required><option value="">Selecione um funcionário ativo</option><?php foreach ($employees as $employee) if ($employee['active']): ?><option value="<?=(int)$employee['id']?>"><?=e($employee['name'])?> · <?=e($employee['phone'])?></option><?php endif; ?></select></label><label>Etapa do ponto<select name="event_type" required><option value="">Selecione a etapa</option><option value="inicio">Início da jornada</option><option value="almoco_saida">Saída para almoço</option><option value="almoco_volta">Volta do almoço</option><option value="fim">Fim da jornada</option></select></label><button class="button primary align-end">Enviar pedido de confirmação</button></form></section>
+<section class="panel"><div class="section-head"><div><p class="eyebrow">CONFIRMAÇÃO PELO WHATSAPP</p><h2>Solicitar registro pelo WhatsApp</h2><p class="muted">O ponto só será registrado quando o funcionário compartilhar sua localização atual pelo WhatsApp e responder 1, dentro do prazo da solicitação.</p></div></div><form method="post" class="form-grid" data-confirm="O funcionário precisará compartilhar a localização atual pelo WhatsApp e responder 1 para registrar oficialmente a etapa. Continuar?"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="test_whatsapp"><label>Funcionário / telefone<select name="employee_id" required><option value="">Selecione um funcionário ativo</option><?php foreach ($employees as $employee) if ($employee['active']): ?><option value="<?=(int)$employee['id']?>"><?=e($employee['name'])?> · <?=e($employee['phone'])?></option><?php endif; ?></select></label><label>Etapa do ponto<select name="event_type" required><option value="">Selecione a etapa</option><option value="inicio">Início da jornada</option><option value="almoco_saida">Saída para almoço</option><option value="almoco_volta">Volta do almoço</option><option value="fim">Fim da jornada</option></select></label><button class="button primary align-end">Enviar pedido de confirmação</button></form></section>
 <section class="panel" id="funcionarios"><div class="section-head"><div><p class="eyebrow">CADASTRO PRÉVIO</p><h2>Funcionários</h2></div></div><form method="post" class="form-grid"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="employee"><label>Nome completo<input name="name" placeholder="Ex.: Ana Souza" required maxlength="160"></label><label>WhatsApp (com DDI e DDD)<input name="phone" placeholder="+55 11 99999-9999" required></label><label>PIN pessoal (opcional)<input name="pin" inputmode="numeric" pattern="[0-9]{4,20}" maxlength="20"></label><label class="checkbox-label"><input type="checkbox" name="active" checked> Cadastro ativo</label><button class="button primary align-end">Cadastrar funcionário</button></form>
 <div class="table-wrap"><table><thead><tr><th>Funcionário</th><th>WhatsApp</th><th>Escala</th><th>Status</th><th>PIN</th><th></th></tr></thead><tbody><?php if (!$employees): ?><tr><td colspan="6" class="empty">Nenhum cadastro ainda.</td></tr><?php endif; foreach ($employees as $employee): ?><tr><td class="person-cell"><span class="avatar"><?=e(mb_strtoupper(mb_substr($employee['name'], 0, 1)))?></span><strong><?=e($employee['name'])?></strong></td><td><?=e($employee['phone'])?></td><td><?=(int)$employee['schedule_count']?> dias</td><td><span class="badge <?=$employee['active'] ? 'green' : 'gray'?>"><?=$employee['active'] ? 'Ativo' : 'Inativo'?></span></td><td><form method="post" class="inline-form"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="set_pin"><input type="hidden" name="employee_id" value="<?=(int)$employee['id']?>"><input name="pin" type="password" inputmode="numeric" placeholder="Novo PIN" required pattern="[0-9]{4,20}" maxlength="20"><button class="button small secondary">Salvar PIN</button></form></td><td><form method="post"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?=(int)$employee['id']?>"><button class="button small secondary"><?=$employee['active'] ? 'Desativar' : 'Ativar'?></button></form></td></tr><?php endforeach; ?></tbody></table></div></section>
 <section class="panel" id="escala"><div class="section-head"><div><p class="eyebrow">HORÁRIOS RECORRENTES</p><h2>Configurar escala</h2><p class="muted">O cron verifica e envia marcações vencidas a cada minuto.</p></div></div><form method="post" class="schedule-form"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="schedule"><label>Funcionário<select name="employee_id" required><option value="">Selecione</option><?php foreach ($employees as $employee) if ($employee['active']): ?><option value="<?=(int)$employee['id']?>"><?=e($employee['name'])?></option><?php endif; ?></select></label><fieldset><legend>Dias da semana</legend><div class="day-options"><?php for ($i = 1; $i <= 7; $i++): ?><label><input type="checkbox" name="weekdays[]" value="<?=$i?>"> <?=e(substr(weekdayLabel($i), 0, 3))?></label><?php endfor; ?></div></fieldset><div class="time-fields"><label>Início da jornada<input type="time" name="start_time" required></label><label>Saída p/ almoço<input type="time" name="lunch_start" required></label><label>Volta do almoço<input type="time" name="lunch_end" required></label><label>Fim da jornada<input type="time" name="end_time" required></label></div><button class="button primary">Salvar escala</button></form></section>

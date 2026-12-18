@@ -31,7 +31,44 @@ function db(): PDO {
     return $pdo;
 }
 function e(?string $value): string { return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
-function requireLogin(): void { if (empty($_SESSION['admin_id'])) { header('Location: login.php'); exit; } }
+function currentAdmin(): array {
+    static $admin = null;
+    if ($admin !== null) return $admin;
+    if (empty($_SESSION['admin_id'])) return [];
+    $stmt = db()->prepare('SELECT id,username,role,phone FROM admins WHERE id=?');
+    $stmt->execute([(int)$_SESSION['admin_id']]);
+    $admin = $stmt->fetch() ?: [];
+    return $admin;
+}
+function requireLogin(): void {
+    $admin = empty($_SESSION['admin_id']) ? [] : currentAdmin();
+    if (!$admin || !in_array((string)($admin['role'] ?? ''), ['rh','supervisor'], true)) {
+        $_SESSION = [];
+        header('Location: login.php');
+        exit;
+    }
+}
+function requireRole(string $role): void {
+    requireLogin();
+    if ((string)currentAdmin()['role'] !== $role) {
+        http_response_code(403);
+        exit('Acesso negado.');
+    }
+}
+function assertEmployeeAccess(PDO $pdo, int $employeeId, ?array $admin = null): array {
+    $admin ??= currentAdmin();
+    $sql = 'SELECT e.id,e.name,e.phone,e.active,e.supervisor_id FROM employees e WHERE e.id=?';
+    $args = [$employeeId];
+    if (($admin['role'] ?? '') === 'supervisor') {
+        $sql .= ' AND e.supervisor_id=?';
+        $args[] = (int)$admin['id'];
+    }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($args);
+    $employee = $stmt->fetch();
+    if (!$employee) throw new RuntimeException('Funcionário não encontrado ou sem acesso.');
+    return $employee;
+}
 function csrfToken(): string { if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32)); return $_SESSION['csrf']; }
 function checkCsrf(): void { if (!hash_equals((string)($_SESSION['csrf'] ?? ''), (string)($_POST['csrf'] ?? ''))) { http_response_code(419); exit('Sessão expirada. Atualize a página e tente novamente.'); } }
 function flash(string $message, string $type = 'ok'): void { $_SESSION['flash'] = [$message, $type]; }

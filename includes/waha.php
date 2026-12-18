@@ -129,45 +129,95 @@ function sendWhatsappPointConfirmation(int $employeeId, string $eventType, ?stri
             return ['ok' => false, 'error' => $error->getMessage()];
         }
 
-        $text = sprintf(
-            "Olá %s.\nEtapa do ponto: %s (%s).\nPara registrar este ponto oficialmente agora, responda 1.\nSem resposta, nenhuma marcação será feita. Este pedido expira em %d minutos.",
-            $employee['name'],
-            eventLabel($eventType),
-            date('d/m/Y', strtotime($workDate)),
-            $minutes
-        );
-        $sent = wahaSendText($chatId, $text);
-        if (!$sent['ok']) {
+        $employeeLockName = 'wa-employee-' . $employeeId;
+        $employeeLock = $pdo->prepare('SELECT GET_LOCK(?,5)');
+        $employeeLock->execute([$employeeLockName]);
+        if ((int)$employeeLock->fetchColumn() !== 1) {
             $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE id=? AND status='Aguardando'")->execute([$confirmationId]);
-            auditLog('solicitacao_whatsapp_falhou', 'Funcionário ID ' . $employeeId . '; ' . $sent['error']);
-            return ['ok' => false, 'error' => $sent['error']];
+            return ['ok' => false, 'error' => 'Não foi possível validar a situação do funcionário antes do envio. Tente novamente.'];
         }
-        auditLog('solicitacao_whatsapp_resposta_enviada', 'Funcionário ID ' . $employeeId . '; etapa ' . $eventType . '; confirmação ID ' . $confirmationId);
-        return [
-            'ok' => true,
-            'confirmation_id' => $confirmationId,
-            'expires_in' => $minutes,
-            'name' => $employee['name'],
-            'event' => eventLabel($eventType),
-        ];
+        try {
+            $activeCheck = $pdo->prepare('SELECT active FROM employees WHERE id=?');
+            $activeCheck->execute([$employeeId]);
+            if ((int)$activeCheck->fetchColumn() !== 1) {
+                $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE id=? AND status='Aguardando'")->execute([$confirmationId]);
+                return ['ok' => false, 'error' => 'O funcionário foi desativado antes do envio.'];
+            }
+
+            $text = sprintf(
+                "Olá %s.\nEtapa do ponto: %s (%s).\nPara registrar este ponto, compartilhe sua localização atual pelo WhatsApp e responda 1. O registro só será feito após recebermos os dois itens. A localização ficará vinculada ao ponto e visível ao RH e ao seu supervisor.\nSem resposta, nenhuma marcação será feita. Este pedido expira em %d minutos.",
+                $employee['name'],
+                eventLabel($eventType),
+                date('d/m/Y', strtotime($workDate)),
+                $minutes
+            );
+            $sent = wahaSendText($chatId, $text);
+            if (!$sent['ok']) {
+                $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE id=? AND status='Aguardando'")->execute([$confirmationId]);
+                auditLog('solicitacao_whatsapp_falhou', 'Funcionário ID ' . $employeeId . '; ' . $sent['error']);
+                return ['ok' => false, 'error' => $sent['error']];
+            }
+            auditLog('solicitacao_whatsapp_resposta_enviada', 'Funcionário ID ' . $employeeId . '; etapa ' . $eventType . '; confirmação ID ' . $confirmationId);
+            return [
+                'ok' => true,
+                'confirmation_id' => $confirmationId,
+                'expires_in' => $minutes,
+                'name' => $employee['name'],
+                'event' => eventLabel($eventType),
+            ];
+        } finally {
+            $releaseEmployee = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+            $releaseEmployee->execute([$employeeLockName]);
+        }
     } finally {
         $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         $release->execute([$lockName]);
     }
 }
 
-function confirmWhatsappPointRequest(string $chatId): ?array {
+function processWhatsappReply(string $chatId, string $message, ?array $location = null): ?array {
     if (!preg_match('/^\d+@(c\.us|lid)$/', $chatId)) return null;
+    if ($message !== '1' && $location === null) return null;
+    if ($location !== null) {
+        $latitude = $location['latitude'] ?? null;
+        $longitude = $location['longitude'] ?? null;
+        if (!is_numeric($latitude) || !is_numeric($longitude)
+            || (float)$latitude < -90 || (float)$latitude > 90
+            || (float)$longitude < -180 || (float)$longitude > 180) {
+            throw new RuntimeException('Localização inválida recebida do WhatsApp.');
+        }
+        $location = ['latitude' => (float)$latitude, 'longitude' => (float)$longitude];
+    }
     $pdo = db();
     try {
         $pdo->beginTransaction();
         $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Expirado' WHERE status='Aguardando' AND expires_at<=NOW()")->execute();
-        $find = $pdo->prepare("SELECT c.*,e.name FROM whatsapp_reply_confirmations c JOIN employees e ON e.id=c.employee_id WHERE c.chat_id=? AND c.status='Aguardando' AND c.expires_at>NOW() ORDER BY c.id DESC LIMIT 1 FOR UPDATE");
+        $find = $pdo->prepare("SELECT c.*,e.name FROM whatsapp_reply_confirmations c JOIN employees e ON e.id=c.employee_id WHERE c.chat_id=? AND c.status='Aguardando' AND c.expires_at>NOW() AND e.active=1 ORDER BY c.id DESC LIMIT 1 FOR UPDATE");
         $find->execute([$chatId]);
         $confirmation = $find->fetch();
         if (!$confirmation) {
             $pdo->commit();
             return null;
+        }
+
+        if ($location !== null) {
+            $pdo->prepare('UPDATE whatsapp_reply_confirmations SET location_latitude=?,location_longitude=?,location_received_at=NOW() WHERE id=? AND status=\'Aguardando\'')
+                ->execute([$location['latitude'], $location['longitude'], $confirmation['id']]);
+            $confirmation['location_latitude'] = $location['latitude'];
+            $confirmation['location_longitude'] = $location['longitude'];
+            $confirmation['location_received_at'] = date('Y-m-d H:i:s');
+        }
+        if ($message === '1') {
+            $pdo->prepare('UPDATE whatsapp_reply_confirmations SET answer_received_at=COALESCE(answer_received_at,NOW()) WHERE id=? AND status=\'Aguardando\'')
+                ->execute([$confirmation['id']]);
+            $confirmation['answer_received_at'] = $confirmation['answer_received_at'] ?: date('Y-m-d H:i:s');
+        }
+        if (empty($confirmation['answer_received_at']) || empty($confirmation['location_received_at'])) {
+            $pdo->commit();
+            return [
+                'status' => empty($confirmation['location_received_at']) ? 'awaiting_location' : 'awaiting_answer',
+                'name' => $confirmation['name'],
+            ];
         }
 
         $existing = $pdo->prepare('SELECT id,status,registrado_em,protocolo FROM time_requests WHERE employee_id=? AND work_date=? AND event_type=? FOR UPDATE');
@@ -177,6 +227,7 @@ function confirmWhatsappPointRequest(string $chatId): ?array {
             $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Ja_registrado',answered_at=NOW() WHERE id=? AND status='Aguardando'")->execute([$confirmation['id']]);
             $pdo->commit();
             return [
+                'status' => 'already_registered',
                 'already_registered' => true,
                 'name' => $confirmation['name'],
                 'event' => eventLabel($confirmation['event_type']),
@@ -189,12 +240,17 @@ function confirmWhatsappPointRequest(string $chatId): ?array {
         $registeredAt = (string)$pdo->query('SELECT NOW()')->fetchColumn();
         $hash = registrationHash($pdo, (int)$confirmation['employee_id'], $confirmation['event_type'], $registeredAt, $protocol);
         if ($request) {
-            $update = $pdo->prepare("UPDATE time_requests SET status='Ativo',token=NULL,token_expira=NULL,registrado_em=?,confirmed_at=?,ip=NULL,user_agent='WAHA webhook reply',protocolo=?,hash_registro=?,origem='whatsapp_reply' WHERE id=? AND status<>'Ativo' AND registrado_em IS NULL");
-            $update->execute([$registeredAt, $registeredAt, $protocol, $hash, $request['id']]);
+            if ($request['status'] === 'Cancelado') {
+                $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE id=? AND status='Aguardando'")->execute([$confirmation['id']]);
+                $pdo->commit();
+                return null;
+            }
+            $update = $pdo->prepare("UPDATE time_requests SET status='Ativo',token=NULL,token_expira=NULL,registrado_em=?,confirmed_at=?,ip=NULL,user_agent='WAHA webhook reply',protocolo=?,hash_registro=?,origem='whatsapp_reply',location_latitude=?,location_longitude=?,location_received_at=? WHERE id=? AND status<>'Ativo' AND status<>'Cancelado' AND registrado_em IS NULL");
+            $update->execute([$registeredAt, $registeredAt, $protocol, $hash, $confirmation['location_latitude'], $confirmation['location_longitude'], $confirmation['location_received_at'], $request['id']]);
             if ($update->rowCount() !== 1) throw new RuntimeException('A marcação mudou enquanto a resposta era processada.');
             $requestId = (int)$request['id'];
         } else {
-            $insert = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,token,requested_at,horario_previsto,registrado_em,confirmed_at,ip,user_agent,protocolo,hash_registro,origem) VALUES(?,?,?,'Ativo',NULL,?,?,?,?,NULL,'WAHA webhook reply',?,?, 'whatsapp_reply')");
+            $insert = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,token,requested_at,horario_previsto,registrado_em,confirmed_at,ip,user_agent,protocolo,hash_registro,origem,location_latitude,location_longitude,location_received_at) VALUES(?,?,?,'Ativo',NULL,?,?,?,?,NULL,'WAHA webhook reply',?,?, 'whatsapp_reply',?,?,?)");
             $insert->execute([
                 $confirmation['employee_id'],
                 $confirmation['work_date'],
@@ -205,6 +261,9 @@ function confirmWhatsappPointRequest(string $chatId): ?array {
                 $registeredAt,
                 $protocol,
                 $hash,
+                $confirmation['location_latitude'],
+                $confirmation['location_longitude'],
+                $confirmation['location_received_at'],
             ]);
             $requestId = (int)$pdo->lastInsertId();
         }
@@ -212,12 +271,16 @@ function confirmWhatsappPointRequest(string $chatId): ?array {
         auditLog('marcacao_confirmada_whatsapp', 'Protocolo ' . $protocol . '; solicitação de confirmação ' . $confirmation['id']);
         $pdo->commit();
         return [
+            'status' => 'registered',
             'already_registered' => false,
             'request_id' => $requestId,
             'name' => $confirmation['name'],
             'event' => eventLabel($confirmation['event_type']),
             'protocol' => $protocol,
             'registered_at' => $registeredAt,
+            'latitude' => (float)$confirmation['location_latitude'],
+            'longitude' => (float)$confirmation['location_longitude'],
+            'location_received_at' => (string)$confirmation['location_received_at'],
         ];
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -238,10 +301,22 @@ function timeRequestMessage(array $request, string $token): string {
 
 function sendRequestToWaha(int $requestId): array {
     $pdo = db();
-    $stmt = $pdo->prepare('SELECT employee_id,event_type,status,registrado_em,work_date FROM time_requests WHERE id=?');
+    $stmt = $pdo->prepare('SELECT r.employee_id,r.event_type,r.status,r.registrado_em,r.work_date,e.active FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.id=?');
     $stmt->execute([$requestId]);
     $request = $stmt->fetch();
     if (!$request) return ['ok' => false, 'error' => 'Solicitação não encontrada.'];
+    if (!(int)$request['active']) {
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare("UPDATE time_requests SET status='Cancelado',token=NULL,token_expira=NULL WHERE id=? AND registrado_em IS NULL AND status IN ('Solicitado','Expirado')")->execute([$requestId]);
+            $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND status='Aguardando'")->execute([$request['employee_id']]);
+            $pdo->commit();
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $error;
+        }
+        return ['ok' => false, 'error' => 'Funcionário inativo; solicitação cancelada.'];
+    }
     if ($request['status'] !== 'Solicitado' || $request['registrado_em'] !== null) {
         return ['ok' => false, 'error' => 'A solicitação não está mais aguardando confirmação.'];
     }

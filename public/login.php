@@ -1,6 +1,10 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
-if (!empty($_SESSION['admin_id'])) { header('Location: index.php'); exit; }
+if (!empty($_SESSION['admin_id'])) {
+    requireLogin();
+    header('Location: ' . (currentAdmin()['role'] === 'supervisor' ? 'supervisor.php' : 'index.php'));
+    exit;
+}
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     checkCsrf();
@@ -16,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare('DELETE FROM login_attempts WHERE ip=?')->execute([$ip]);
             $state = false;
         }
-        $stmt = $pdo->prepare('SELECT id,password_hash FROM admins WHERE username=?');
+        $stmt = $pdo->prepare('SELECT id,password_hash,role FROM admins WHERE username=?');
         $stmt->execute([trim((string)($_POST['username'] ?? ''))]);
         $admin = $stmt->fetch();
         if ($admin && password_verify((string)($_POST['password'] ?? ''), $admin['password_hash'])) {
@@ -24,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             session_regenerate_id(true);
             $_SESSION['admin_id'] = $admin['id'];
             auditLog('login_sucesso');
-            header('Location: index.php');
+            header('Location: ' . ($admin['role'] === 'supervisor' ? 'supervisor.php' : 'index.php'));
             exit;
         }
         $upsert = $pdo->prepare('INSERT INTO login_attempts(ip,tentativas,inicio,bloqueado_ate) VALUES(?,1,NOW(),NULL) ON DUPLICATE KEY UPDATE tentativas=tentativas+1');

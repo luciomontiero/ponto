@@ -22,19 +22,26 @@ $payload = $event['payload'] ?? [];
 $senderChatId = trim((string)($payload['from'] ?? ''));
 $sender = preg_replace('/\D+/', '', $senderChatId);
 $message = mb_strtolower(trim((string)($payload['body'] ?? '')));
+$locationData = is_array($payload['location'] ?? null) ? $payload['location'] : [];
+$rawData = is_array($payload['_data'] ?? null) ? $payload['_data'] : [];
+$latitude = $locationData['latitude'] ?? $locationData['lat'] ?? $payload['latitude'] ?? $rawData['latitude'] ?? $rawData['lat'] ?? null;
+$longitude = $locationData['longitude'] ?? $locationData['lng'] ?? $locationData['lon'] ?? $payload['longitude'] ?? $rawData['longitude'] ?? $rawData['lng'] ?? $rawData['lon'] ?? null;
+$location = is_numeric($latitude) && is_numeric($longitude)
+    ? ['latitude' => (float)$latitude, 'longitude' => (float)$longitude]
+    : null;
 if (($payload['fromMe'] ?? false) === true) {
     http_response_code(202);
     echo json_encode(['status' => 'ignored']);
     exit;
 }
 
-if ($message === '1') {
+if ($message === '1' || $location !== null) {
     try {
-        $registration = confirmWhatsappPointRequest($senderChatId);
+        $registration = processWhatsappReply($senderChatId, $message, $location);
     } catch (Throwable $error) {
-        error_log('Falha ao confirmar marcação por resposta WAHA: ' . $error->getMessage());
+        error_log('Falha ao processar resposta de ponto WAHA: ' . $error->getMessage());
         http_response_code(500);
-        echo json_encode(['error' => 'Unable to confirm attendance']);
+        echo json_encode(['error' => 'Unable to process attendance reply']);
         exit;
     }
     if ($registration === null) {
@@ -42,7 +49,13 @@ if ($message === '1') {
         echo json_encode(['status' => 'no_pending_confirmation']);
         exit;
     }
-    if ($registration['already_registered']) {
+    if (($registration['status'] ?? '') === 'awaiting_location') {
+        $reply = 'Recebi sua resposta. Para concluir o registro, compartilhe agora sua localização atual pelo WhatsApp.';
+        $responseStatus = 'awaiting_location';
+    } elseif (($registration['status'] ?? '') === 'awaiting_answer') {
+        $reply = 'Localização recebida. Para registrar o ponto, responda 1 dentro do prazo informado.';
+        $responseStatus = 'awaiting_answer';
+    } elseif ($registration['already_registered']) {
         $reply = 'Esta etapa já estava registrada hoje; nenhum ponto duplicado foi criado.';
         $responseStatus = 'already_registered';
     } else {
@@ -54,6 +67,12 @@ if ($message === '1') {
             date('d/m/Y', $registeredAt),
             date('H:i:s', $registeredAt),
             $registration['protocol']
+        );
+        $reply .= sprintf(
+            "\nLocalização recebida às %s: https://maps.google.com/?q=%s,%s",
+            date('H:i:s', strtotime($registration['location_received_at'])),
+            $registration['latitude'],
+            $registration['longitude']
         );
         $responseStatus = 'registered';
     }
@@ -69,15 +88,19 @@ if (!in_array($message, ['relatório', 'relatorio'], true)) {
     exit;
 }
 
-$admins = db()->query('SELECT phone FROM admins WHERE phone IS NOT NULL AND phone<>""')->fetchAll(PDO::FETCH_COLUMN);
-$authorized = false;
-foreach ($admins as $phone) {
-    if (hash_equals(preg_replace('/\D+/', '', (string)$phone), $sender)) {
-        $authorized = true;
-        break;
+$adminAccounts = db()->query('SELECT id,phone,role FROM admins WHERE phone IS NOT NULL AND phone<>""')->fetchAll();
+$reportAdmin = null;
+$ambiguousReportPhone = false;
+foreach ($adminAccounts as $account) {
+    if (hash_equals(preg_replace('/\D+/', '', (string)$account['phone']), $sender)) {
+        if ($reportAdmin !== null) {
+            $ambiguousReportPhone = true;
+            break;
+        }
+        $reportAdmin = $account;
     }
 }
-if (!$authorized || $sender === '') {
+if ($reportAdmin === null || $ambiguousReportPhone || $sender === '') {
     http_response_code(403);
     echo json_encode(['error' => 'Sender not authorized']);
     exit;
@@ -85,8 +108,15 @@ if (!$authorized || $sender === '') {
 
 $start = date('Y-m-d', strtotime('-6 days'));
 $end = date('Y-m-d');
-$stmt = db()->prepare("SELECT e.name,r.event_type,r.status,r.registrado_em,r.protocolo FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.work_date BETWEEN ? AND ? ORDER BY r.work_date DESC,r.registrado_em DESC LIMIT 25");
-$stmt->execute([$start, $end]);
+$sql = "SELECT e.name,r.event_type,r.status,r.registrado_em,r.protocolo FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.work_date BETWEEN ? AND ?";
+$args = [$start, $end];
+if ($reportAdmin['role'] === 'supervisor') {
+    $sql .= ' AND e.supervisor_id=?';
+    $args[] = (int)$reportAdmin['id'];
+}
+$sql .= ' ORDER BY r.work_date DESC,r.registrado_em DESC LIMIT 25';
+$stmt = db()->prepare($sql);
+$stmt->execute($args);
 $lines = ['Relatório de ponto (' . date('d/m', strtotime($start)) . ' a ' . date('d/m', strtotime($end)) . '):'];
 foreach ($stmt as $row) {
     $lines[] = $row['name'] . ' — ' . eventLabel($row['event_type']) . ' — ' . ($row['registrado_em'] ? date('d/m H:i', strtotime($row['registrado_em'])) : $row['status']) . ($row['protocolo'] ? ' — #' . $row['protocolo'] : '');

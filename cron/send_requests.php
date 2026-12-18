@@ -73,7 +73,7 @@ try {
         exit(0);
     }
 
-    $queue = $pdo->query("SELECT id FROM time_requests WHERE status='Solicitado' AND horario_previsto<=NOW() AND enviado_em IS NULL AND tentativas_envio<3 ORDER BY horario_previsto,id")->fetchAll(PDO::FETCH_COLUMN);
+    $queue = $pdo->query("SELECT r.id FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE e.active=1 AND r.status='Solicitado' AND r.horario_previsto<=NOW() AND r.enviado_em IS NULL AND r.tentativas_envio<3 ORDER BY r.horario_previsto,r.id")->fetchAll(PDO::FETCH_COLUMN);
     $total = count($queue);
     $sent = 0;
     foreach ($queue as $index => $id) {
