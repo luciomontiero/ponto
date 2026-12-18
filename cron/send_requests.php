@@ -1,0 +1,80 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../includes/waha.php';
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit("Acesso negado.\n");
+}
+
+$storage = dirname(__DIR__) . '/storage';
+if (!is_dir($storage) && !mkdir($storage, 0770, true) && !is_dir($storage)) {
+    throw new RuntimeException('Não foi possível criar o diretório de logs.');
+}
+$lock = fopen($storage . '/send_requests.lock', 'c');
+if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+    fwrite(STDOUT, "Outra execução do cron está ativa.\n");
+    exit(0);
+}
+
+$log = static function (string $message) use ($storage): void {
+    file_put_contents($storage . '/send_requests.log', date('c') . ' ' . $message . PHP_EOL, FILE_APPEND | LOCK_EX);
+};
+
+try {
+    $pdo = db();
+    $today = date('Y-m-d');
+    $weekday = (int)date('N');
+    $schedules = $pdo->prepare('SELECT e.id,e.name,s.start_time,s.lunch_start,s.lunch_end,s.end_time FROM employees e JOIN schedules s ON s.employee_id=e.id WHERE e.active=1 AND s.weekday=?');
+    $schedules->execute([$weekday]);
+    $slots = ['inicio' => 'start_time', 'almoco_saida' => 'lunch_start', 'almoco_volta' => 'lunch_end', 'fim' => 'end_time'];
+    $create = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,token,requested_at,horario_previsto) VALUES(?,?,?,'Solicitado',NULL,NOW(),?)");
+    foreach ($schedules as $employee) {
+        foreach ($slots as $type => $column) {
+            $scheduledAt = $today . ' ' . $employee[$column];
+            if ($scheduledAt > date('Y-m-d H:i:s')) continue;
+            try {
+                $create->execute([$employee['id'], $today, $type, $scheduledAt]);
+            } catch (PDOException $error) {
+                if ($error->getCode() !== '23000') throw $error;
+            }
+        }
+    }
+
+    $expired = $pdo->prepare("SELECT id,employee_id,event_type,token_expira FROM time_requests WHERE status='Solicitado' AND registrado_em IS NULL AND token IS NOT NULL AND token_expira<=NOW()");
+    $expired->execute();
+    $expire = $pdo->prepare("UPDATE time_requests SET status='Expirado',token=NULL WHERE id=? AND status='Solicitado' AND registrado_em IS NULL");
+    foreach ($expired as $request) {
+        $expire->execute([$request['id']]);
+        if ($expire->rowCount()) $log('Solicitação ' . $request['id'] . ' expirada; funcionário ' . $request['employee_id'] . ', etapa ' . $request['event_type'] . '.');
+    }
+
+    $session = wahaSessionStatus();
+    if (!$session['ok'] || $session['status'] !== 'WORKING') {
+        $reason = $session['error'] ?? 'sessão WAHA status=' . $session['status'];
+        $log('WAHA indisponível; solicitações preservadas na fila: ' . $reason);
+        fwrite(STDOUT, "WAHA indisponível; solicitações mantidas na fila.\n");
+        exit(0);
+    }
+
+    $queue = $pdo->query("SELECT id FROM time_requests WHERE status='Solicitado' AND horario_previsto<=NOW() AND enviado_em IS NULL AND tentativas_envio<3 ORDER BY horario_previsto,id")->fetchAll(PDO::FETCH_COLUMN);
+    $total = count($queue);
+    $sent = 0;
+    foreach ($queue as $index => $id) {
+        $result = sendRequestToWaha((int)$id);
+        if ($result['ok']) {
+            $sent++;
+        } else {
+            $log('Falha ao enviar solicitação ' . $id . ': ' . $result['error']);
+        }
+        if ($index < $total - 1) sleep(random_int(3, 8));
+    }
+    fwrite(STDOUT, "Verificação concluída. Enviadas: {$sent}; na fila: {$total}.\n");
+} catch (Throwable $error) {
+    $log('Erro no cron: ' . $error->getMessage());
+    fwrite(STDERR, 'Falha no cron: ' . $error->getMessage() . PHP_EOL);
+    exit(1);
+} finally {
+    flock($lock, LOCK_UN);
+    fclose($lock);
+}
