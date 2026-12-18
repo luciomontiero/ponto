@@ -1,1 +1,82 @@
 .topbar nav form{margin:0}.logout-link{border:0;background:none;color:#687589;font:600 14px 'DM Sans';cursor:pointer;padding:0}.topbar nav .logout-link:hover{color:var(--blue)}.inline-form{display:flex;align-items:center;gap:5px}.inline-form input{width:100px;height:32px;border:1px solid #dfe5ee;border-radius:6px;padding:0 7px}
+.employee-profile-form .profile-section{margin-bottom:18px}.profile-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.profile-field{display:block;min-width:0;color:#4c5a6e;font-size:12px;font-weight:700}.profile-field input:not([type=checkbox]),.profile-field select,.profile-field textarea,.dependent-row input,.dependent-row select{display:block;width:100%;min-height:42px;border:1px solid #dfe5ee;border-radius:8px;padding:9px 11px;margin-top:7px;background:#fff;color:var(--ink);font:500 13px 'DM Sans'}.profile-field input[type=file]{height:auto;padding:9px}.profile-field textarea{min-height:90px;resize:vertical}.profile-field input:focus,.profile-field select:focus,.profile-field textarea:focus,.dependent-row input:focus,.dependent-row select:focus{border-color:#7e9aff;outline:none;box-shadow:0 0 0 3px #315efb14}.profile-help{margin:13px 0 0;font-size:12px}.profile-actions{display:flex;gap:10px;margin-bottom:20px}.profile-check{display:flex;align-items:center;gap:8px}.dependent-row{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr auto;align-items:end;gap:10px;margin-bottom:14px}.dependent-row .button{margin-bottom:1px}.profile-section .section-head{margin-bottom:17px}
+@media(max-width:900px){.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dependent-row{grid-template-columns:repeat(2,minmax(0,1fr))}.dependent-row .button{justify-self:start}}
+@media(max-width:560px){.profile-grid,.dependent-row{grid-template-columns:1fr}.profile-actions{flex-direction:column;align-items:stretch}.profile-actions .button{width:100%}}
+:root{--ink:#17243a;--muted:#748197;--line:#e6ebf2;--bg:#f4f6fa;--blue:#315eea;--shadow:0 10px 32px rgba(27,42,66,.055)}
+body{background:linear-gradient(180deg,#f8faff 0,#f4f6fa 230px);color:var(--ink);line-height:1.5}
+.topbar{height:72px;background:rgba(255,255,255,.96);border-bottom-color:#e8edf4;box-shadow:0 2px 12px rgba(24,38,61,.035);backdrop-filter:blur(12px)}
+.topbar nav{gap:22px}
+.topbar nav a,.logout-link{font-size:13px;transition:color .16s ease}
+.topbar nav a:hover,.logout-link:hover{color:var(--blue)}
+.container{max-width:1180px;padding-top:34px}
+.welcome{margin-bottom:26px}
+.welcome h1{color:#15233a;font-size:30px;letter-spacing:-.8px}
+.eyebrow{color:#7182a0;font-size:10px}
+.panel,.stat{border:1px solid #e8edf4;border-radius:16px;box-shadow:var(--shadow)}
+.panel{padding:24px;margin-bottom:18px}
+.section-head{align-items:flex-start;gap:18px;margin-bottom:20px}
+.section-head h2{color:#1d2b42;font-size:18px;letter-spacing:-.3px}
+.section-head .muted{margin-top:5px;line-height:1.6}
+.form-grid label,.schedule-form>label,.report-filter label,.time-fields label{color:#44536a;font-size:12px}
+input,select,textarea,button{font-family:inherit}
+.form-grid input:not([type=checkbox]),.schedule-form input[type=time],.schedule-form select,.report-filter input,.report-filter select{border-color:#dce3ed;border-radius:9px;transition:border-color .15s,box-shadow .15s}
+.button{height:40px;border-radius:9px;font-size:12px;transition:background .15s,box-shadow .15s,transform .15s}
+.button:hover{transform:translateY(-1px)}
+.button:focus-visible,.topbar a:focus-visible,.logout-link:focus-visible{outline:3px solid rgba(49,94,234,.25);outline-offset:2px}
+.primary{background:var(--blue);box-shadow:0 5px 13px rgba(49,94,234,.18)}
+.primary:hover{background:#264fcf;box-shadow:0 7px 16px rgba(49,94,234,.22)}
+.secondary{background:#fff;border-color:#dfe6ef;color:#40516c}
+.secondary:hover{background:#f5f8fc}
+.table-wrap{border:1px solid #e9edf3;border-radius:12px}
+table{white-space:nowrap}
+thead{background:#f8faff}
+th{padding:12px 14px;color:#7e8ba1;font-size:9px}
+td{padding:13px 14px;border-bottom-color:#edf0f5;font-size:12px;vertical-align:middle}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:#fafbfe}
+.person-cell a{color:var(--ink);text-decoration:none}
+.person-cell a:hover{color:var(--blue)}
+.badge{padding:5px 10px;border:1px solid transparent;font-size:10px;letter-spacing:.1px}
+.green{color:#167450;background:#eaf7f1;border-color:#d6eee3}
+.amber{color:#98620c;background:#fff7e6;border-color:#f5e8c8}
+.gray{color:#637087;background:#f0f3f7;border-color:#e5e9ef}
+.notice{border:1px solid transparent;border-radius:10px;line-height:1.55}
+.notice.ok{border-color:#d6eee3}
+.notice.error{border-color:#f3d9d6}
+.notice.info{border-color:#dfe8fb}
+.profile-help{line-height:1.6}
+.profile-actions .button{min-width:145px}
+.confirm-modal{width:min(440px,calc(100vw - 32px));max-width:none;padding:28px;border:1px solid #e8edf4;border-radius:18px;background:#fff;color:var(--ink);box-shadow:0 24px 80px rgba(16,30,52,.24)}
+.confirm-modal[open]{animation:confirm-modal-in .16s ease-out}
+.confirm-modal::backdrop{background:rgba(15,27,45,.48);backdrop-filter:blur(3px)}
+.confirm-modal__icon{display:grid;width:38px;height:38px;place-items:center;margin-bottom:16px;border-radius:12px;background:#eef3ff;color:var(--blue);font:800 18px Manrope,sans-serif}
+.confirm-modal h2{margin:0 0 8px;font:750 19px Manrope,sans-serif;letter-spacing:-.3px}
+.confirm-modal__message{margin:0;color:#62718a;font-size:13px;line-height:1.65}
+.confirm-modal__actions{display:flex;justify-content:flex-end;gap:9px;margin-top:24px}
+.confirm-modal__actions button{min-width:100px}
+@keyframes confirm-modal-in{from{opacity:0;transform:translateY(7px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media(max-width:760px){.topbar{height:66px}.topbar nav{gap:12px}.container{padding-top:24px}.panel{padding:19px 15px}.section-head{align-items:flex-start}.stats{margin-bottom:17px}.confirm-modal{padding:23px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.employee-portal{width:min(980px,calc(100vw - 28px));max-height:calc(100vh - 28px);overflow:auto}
+.employee-portal>.brand{margin-bottom:26px}
+.employee-portal>p{line-height:1.55}
+.portal-section{padding-top:22px;margin-top:22px;border-top:1px solid var(--line)}
+.portal-section h2{margin:0 0 14px;font:750 17px Manrope,sans-serif}
+.portal-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.portal-form label{display:block;color:#4c5a6e;font-size:12px;font-weight:700}
+.portal-form input,.portal-form select,.portal-form textarea{display:block;width:100%;min-height:40px;margin-top:6px;padding:8px 10px;border:1px solid #dfe5ee;border-radius:8px;background:#fff;font:500 13px 'DM Sans'}
+.portal-form textarea{min-height:70px}
+.portal-form button{justify-self:start}
+.portal-logout{display:flex;justify-content:flex-end;margin-top:-44px}
+.portal-changes{color:var(--muted);font-size:12px}
+.hr-admin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.hr-catalogs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:18px}
+.hr-catalogs ul,.payroll-items{list-style:none;padding:0;margin:0}
+.hr-catalogs li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px}
+.hr-catalogs form,.payroll-items form{margin:0}
+.payroll-item-form{display:grid;grid-template-columns:100px minmax(100px,1fr) 120px minmax(100px,130px) auto;gap:6px;max-width:640px;margin-top:10px}
+.payroll-item-form input,.payroll-item-form select{min-width:0;height:34px;padding:5px 8px;border:1px solid #dfe5ee;border-radius:7px}
+.payroll-items li{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:5px 0}
+.portal-section .table-wrap{max-height:340px}
+@media(max-width:900px){.payroll-item-form{grid-template-columns:1fr 1fr}.hr-admin-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.portal-form,.hr-catalogs{grid-template-columns:1fr}.portal-logout{margin:0 0 10px}.payroll-item-form{grid-template-columns:1fr}}

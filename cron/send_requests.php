@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/waha.php';
+require_once __DIR__ . '/../includes/hr.php';
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -23,21 +24,41 @@ $log = static function (string $message) use ($storage): void {
 
 try {
     $pdo = db();
+    $pdo->exec('DELETE FROM employee_portal_codes WHERE expires_at < DATE_SUB(NOW(),INTERVAL 1 DAY)');
+    $pdo->exec('DELETE FROM employee_portal_rate_limits WHERE window_started_at < DATE_SUB(NOW(),INTERVAL 2 DAY)');
     $today = date('Y-m-d');
     $weekday = (int)date('N');
+    $holiday = $pdo->prepare('SELECT name FROM company_holidays WHERE holiday_date=? AND active=1 LIMIT 1');
+    $holiday->execute([$today]);
+    $holidayName = $holiday->fetchColumn();
     $schedules = $pdo->prepare('SELECT e.id,e.name,s.start_time,s.lunch_start,s.lunch_end,s.end_time FROM employees e JOIN schedules s ON s.employee_id=e.id WHERE e.active=1 AND s.weekday=?');
     $schedules->execute([$weekday]);
     $slots = ['inicio' => 'start_time', 'almoco_saida' => 'lunch_start', 'almoco_volta' => 'lunch_end', 'fim' => 'end_time'];
     $create = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,token,requested_at,horario_previsto) VALUES(?,?,?,'Solicitado',NULL,NOW(),?)");
     foreach ($schedules as $employee) {
-        foreach ($slots as $type => $column) {
-            $scheduledAt = $today . ' ' . $employee[$column];
-            if ($scheduledAt > date('Y-m-d H:i:s')) continue;
-            try {
-                $create->execute([$employee['id'], $today, $type, $scheduledAt]);
-            } catch (PDOException $error) {
-                if ($error->getCode() !== '23000') throw $error;
+        if ($holidayName !== false) continue;
+        try {
+            $attendanceLock = acquireEmployeeAttendanceLock($pdo, (int)$employee['id'], 5);
+        } catch (RuntimeException $error) {
+            $log('Agendamentos não gerados para funcionário ' . (int)$employee['id'] . ': ' . $error->getMessage());
+            continue;
+        }
+        try {
+            $activeCheck = $pdo->prepare('SELECT active FROM employees WHERE id=?');
+            $activeCheck->execute([(int)$employee['id']]);
+            if ((int)$activeCheck->fetchColumn() !== 1) continue;
+            if (employeeHasApprovedLeave($pdo, (int)$employee['id'], $today)) continue;
+            foreach ($slots as $type => $column) {
+                $scheduledAt = $today . ' ' . $employee[$column];
+                if ($scheduledAt > date('Y-m-d H:i:s')) continue;
+                try {
+                    $create->execute([$employee['id'], $today, $type, $scheduledAt]);
+                } catch (PDOException $error) {
+                    if ($error->getCode() !== '23000') throw $error;
+                }
             }
+        } finally {
+            releaseEmployeeAttendanceLock($pdo, $attendanceLock);
         }
     }
 

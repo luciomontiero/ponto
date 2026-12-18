@@ -10,8 +10,8 @@
 ## Agendamentos e funcionários inativos
 
 - **Agendamentos** lista as escalas recorrentes, confirmações WhatsApp abertas (inclusive pedidos avulsos) e solicitações de ponto. Escalas, confirmações e pedidos ainda não registrados podem ser cancelados.
-- Desativar funcionário remove as escalas recorrentes e cancela pedidos não registrados e confirmações WhatsApp pendentes. Marcações já registradas são preservadas.
-- Ao reativar o funcionário, o RH precisa cadastrar novamente a escala para retomar os envios automáticos. O cron também ignora funcionários inativos.
+- O cadastro possui as situações **Ativo**, **Afastado** e **Desativado**. Afastar ou desativar remove as escalas recorrentes e cancela solicitações não registradas e confirmações WhatsApp aguardando resposta; marcações concluídas são preservadas.
+- Ao reativar o funcionário, o RH precisa cadastrar novamente a escala para retomar os envios automáticos. O cron e os formulários de agendamento ignoram funcionários afastados/desativados.
 
 ## Confirmação e localização
 
@@ -22,9 +22,25 @@
 
 ## Checklist documental
 
-- **Documentos** é restrito ao RH e permite marcar cada item como pendente, recebido, validado ou não aplicável (para itens condicionais).
-- O sistema guarda somente o status do checklist e não armazena cópias, números ou conteúdo dos documentos. Dados sobre deficiência, dependentes e filhos devem continuar fora deste painel.
+- O formulário **Cadastrar funcionário** e a tela da ficha cadastral são restritos ao RH. A ficha inclui dados pessoais, endereço, documentos fiscais, dependentes, pagamento, benefícios, contrato, ASO e contato de emergência.
+- Arquivos podem ser anexados em PDF, JPEG ou PNG (até 10 MB por arquivo e 40 MB por envio). Eles ficam no volume dedicado `employee_documents`, montado somente no serviço `web` em `storage/employee-documents`, fora da raiz pública do Apache e não compartilhado com o cron. O RH e o próprio funcionário autenticado podem baixar seus arquivos.
+- **Documentos** permite marcar cada item como pendente, recebido, validado ou não aplicável (itens condicionais). Apagar o último arquivo de uma categoria retorna os status recebido/validado para pendente.
+- A aplicação não valida dados junto ao eSocial/Receita Federal. O CPF é verificado apenas pelo formato e dígitos verificadores.
+- Dados cadastrais e documentos são sensíveis. Restrinja contas RH, use HTTPS, proteja backups e defina/avise a política de retenção e exclusão. A aplicação não apaga automaticamente os dados nem os arquivos.
+- A interface usa modais acessíveis para ações que pedem confirmação; o status do funcionário informa quando a operação também cancela agendamentos.
+
+## Operações de RH
+
+- **Administração RH** mantém departamentos, cargos/CBO, lotação de funcionários, eventos de vínculo e feriados. A instalação representa uma empresa/calendário único; filiais e convenções diferentes ainda exigem configuração específica.
+- O cadastro de funcionário cria eventos de admissão e registra alterações de vínculo/situação. O RH também pode lançar eventos históricos com data efetiva.
+- **Férias e afastamentos** permite que o funcionário solicite período e anexe um comprovante privado. O RH aprova ou rejeita; aprovar cancela pedidos e confirmações de ponto no intervalo, sem apagar a escala recorrente. Enquanto aprovado, nenhum novo ponto é criado/enviado nas datas da ausência.
+- **Fechamento de jornada** soma dias com as quatro etapas completas, compara com a escala e sinaliza dias incompletos. O RH revisa e aprova; diferenças acima/abaixo da escala são apenas indicadores, não cálculo legal de hora extra.
+- **Folha interna** permite criar competência, incluir funcionários, lançar proventos/descontos, totalizar bruto/descontos/líquido, revisar, aprovar e marcar como paga. A verba de salário-base é copiada do cadastro e deve ser ajustada quanto a proporcionalidade.
+- A folha não calcula automaticamente INSS, IRRF, FGTS, encargos, férias, rescisão ou regras de convenção coletiva, e não envia eventos ao eSocial. O CSV é um extrato dos lançamentos, não arquivo oficial de folha/eSocial; valide os valores com a contabilidade antes de pagar.
+- O **Portal do funcionário** autentica pelo WhatsApp cadastrado com código único de seis dígitos, validade de 10 minutos, limite de tentativas e sessão encerrada após 30 minutos de inatividade. Permite consultar holerites já marcados como pagos, jornada, documentos, pedir ausências e encaminhar alterações cadastrais ao RH. Código por e-mail não está habilitado.
+- O RH informa validade de documentos em **Administração RH**; a tela lista vencidos e vencimentos próximos. A aplicação não envia alertas automáticos de vencimento.
+- Códigos temporários do portal são removidos pelo cron após expirarem. Dados de vínculo, documentos, holerites, localização e registros legais não são eliminados automaticamente; configure retenção e descarte com orientação jurídica/contábil.
 
 ## Implantação
 
-A migração `005_hr_roles_location_and_checklist.php` adiciona papéis, associação de supervisor, status de cancelamento, dados de localização e checklist. Execute a rotina normal de migrações (`php bin/migrate.php`) antes de liberar as novas telas.
+As migrações `005_hr_roles_location_and_checklist.php` a `008_hr_operations.php` adicionam papéis, associação de supervisor, localização, checklist, ficha cadastral, dependentes, situações e fluxos de RH. Reconstrua os serviços `web` e `cron` para aplicar as alterações, os limites de upload e o volume privado; a inicialização executa `php bin/migrate.php`. Faça backup também do volume `employee_documents`.

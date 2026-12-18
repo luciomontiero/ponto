@@ -37,6 +37,7 @@ services:
       - "127.0.0.1:${APP_PORT:-8000}:80"
     volumes:
       - app_storage:/var/www/html/storage
+      - employee_documents:/var/www/html/storage/employee-documents
     healthcheck:
       test: ["CMD-SHELL", "php -r 'exit(@file_get_contents(\"http://127.0.0.1/login.php\") === false ? 1 : 0);'"]
       interval: 10s
@@ -86,4 +87,5 @@ services:
 volumes:
   db_data:
   app_storage:
+  employee_documents:
   waha_sessions:

@@ -4,7 +4,7 @@ require_once __DIR__ . '/../includes/waha.php';
 
 $token = (string)($_GET['t'] ?? $_POST['t'] ?? '');
 $validToken = preg_match('/^[a-f0-9]{64}$/', $token) === 1;
-$stmt = db()->prepare("SELECT r.*,e.name,e.phone,e.pin_hash FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.token=? AND r.status='Solicitado' AND r.registrado_em IS NULL AND e.active=1");
+$stmt = db()->prepare("SELECT r.*,e.name,e.phone,e.pin_hash FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.token=? AND r.status='Solicitado' AND r.registrado_em IS NULL AND e.active=1 AND NOT EXISTS (SELECT 1 FROM employee_leave_requests l WHERE l.employee_id=r.employee_id AND l.status='Aprovada' AND l.starts_on<=r.work_date AND l.ends_on>=r.work_date)");
 $stmt->execute([$validToken ? $token : '']);
 $request = $stmt->fetch();
 $message = '';
@@ -53,7 +53,7 @@ if (!$request) {
             $pdo = db();
             try {
                 $pdo->beginTransaction();
-                $lock = $pdo->prepare("SELECT r.id,r.employee_id,r.event_type,r.status FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.id=? AND r.token=? AND r.status='Solicitado' AND r.token_expira>NOW() AND r.registrado_em IS NULL AND e.active=1 FOR UPDATE");
+                $lock = $pdo->prepare("SELECT r.id,r.employee_id,r.event_type,r.status FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.id=? AND r.token=? AND r.status='Solicitado' AND r.token_expira>NOW() AND r.registrado_em IS NULL AND e.active=1 AND NOT EXISTS (SELECT 1 FROM employee_leave_requests l WHERE l.employee_id=r.employee_id AND l.status='Aprovada' AND l.starts_on<=r.work_date AND l.ends_on>=r.work_date) FOR UPDATE");
                 $lock->execute([$request['id'], $token]);
                 $current = $lock->fetch();
                 if (!$current) {

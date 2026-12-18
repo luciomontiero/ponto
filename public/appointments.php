@@ -89,14 +89,14 @@ if ($statusFilter !== '' && !in_array($statusFilter, $validStatuses, true)) {
 }
 $scope = $admin['role'] === 'supervisor' ? ' AND e.supervisor_id=?' : '';
 $scopeArgs = $admin['role'] === 'supervisor' ? [(int)$admin['id']] : [];
-$scheduleStmt = $pdo->prepare('SELECT s.id,s.weekday,s.start_time,s.lunch_start,s.lunch_end,s.end_time,e.id AS employee_id,e.name,e.active FROM schedules s JOIN employees e ON e.id=s.employee_id WHERE 1=1' . $scope . ' ORDER BY e.name,s.weekday');
+$scheduleStmt = $pdo->prepare('SELECT s.id,s.weekday,s.start_time,s.lunch_start,s.lunch_end,s.end_time,e.id AS employee_id,e.name,e.active,e.employment_status FROM schedules s JOIN employees e ON e.id=s.employee_id WHERE 1=1' . $scope . ' ORDER BY e.name,s.weekday');
 $scheduleStmt->execute($scopeArgs);
 $schedules = $scheduleStmt->fetchAll();
 $confirmationStmt = $pdo->prepare("SELECT c.id,c.employee_id,c.work_date,c.event_type,c.created_at,c.expires_at,e.name FROM whatsapp_reply_confirmations c JOIN employees e ON e.id=c.employee_id WHERE c.status='Aguardando' AND c.expires_at>NOW()" . $scope . ' ORDER BY c.expires_at,c.id');
 $confirmationStmt->execute($scopeArgs);
 $confirmations = $confirmationStmt->fetchAll();
 
-$sql = 'SELECT r.id,r.employee_id,r.work_date,r.event_type,r.status,r.horario_previsto,r.enviado_em,r.registrado_em,r.protocolo,e.name,e.active FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.work_date BETWEEN ? AND ?' . $scope;
+$sql = 'SELECT r.id,r.employee_id,r.work_date,r.event_type,r.status,r.horario_previsto,r.enviado_em,r.registrado_em,r.protocolo,e.name,e.active,e.employment_status FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.work_date BETWEEN ? AND ?' . $scope;
 $args = [$from, $to, ...$scopeArgs];
 if ($statusFilter !== '') {
     $sql .= ' AND r.status=?';
@@ -154,7 +154,7 @@ $panelLink = $admin['role'] === 'supervisor' ? 'supervisor.php' : 'index.php';
                         <td><?=e(substr((string)$schedule['lunch_start'], 0, 5))?></td>
                         <td><?=e(substr((string)$schedule['lunch_end'], 0, 5))?></td>
                         <td><?=e(substr((string)$schedule['end_time'], 0, 5))?></td>
-                        <td><?=!(int)$schedule['active'] ? 'Funcionário inativo' : 'Ativa'?></td>
+                        <td><?=$schedule['employment_status'] === 'Ativo' ? 'Ativa' : e($schedule['employment_status'])?></td>
                         <td><form method="post" data-confirm="Remover este horário recorrente? Solicitações já criadas não serão removidas."><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="cancel_schedule"><input type="hidden" name="schedule_id" value="<?=(int)$schedule['id']?>"><button class="button small secondary">Cancelar escala</button></form></td>
                     </tr>
                 <?php endforeach; ?>
@@ -198,7 +198,7 @@ $panelLink = $admin['role'] === 'supervisor' ? 'supervisor.php' : 'index.php';
                 <?php foreach ($requests as $request): ?>
                     <tr>
                         <td><?=e(date('d/m/Y', strtotime($request['work_date'])))?></td>
-                        <td><?=e($request['name'])?><?=!(int)$request['active'] ? ' (inativo)' : ''?></td>
+                        <td><?=e($request['name'])?><?=$request['employment_status'] !== 'Ativo' ? ' (' . e($request['employment_status']) . ')' : ''?></td>
                         <td><?=e(eventLabel($request['event_type']))?></td>
                         <td><?=e($request['horario_previsto'] ? date('d/m H:i', strtotime($request['horario_previsto'])) : '—')?></td>
                         <td><?=e($request['enviado_em'] ? date('d/m H:i', strtotime($request['enviado_em'])) : '—')?></td>

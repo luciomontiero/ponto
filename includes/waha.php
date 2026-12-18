@@ -143,6 +143,12 @@ function sendWhatsappPointConfirmation(int $employeeId, string $eventType, ?stri
                 $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE id=? AND status='Aguardando'")->execute([$confirmationId]);
                 return ['ok' => false, 'error' => 'O funcionário foi desativado antes do envio.'];
             }
+            $leaveCheck = $pdo->prepare("SELECT id FROM employee_leave_requests WHERE employee_id=? AND status='Aprovada' AND starts_on<=? AND ends_on>=? LIMIT 1");
+            $leaveCheck->execute([$employeeId, $workDate, $workDate]);
+            if ($leaveCheck->fetchColumn()) {
+                $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE id=? AND status='Aguardando'")->execute([$confirmationId]);
+                return ['ok' => false, 'error' => 'O funcionário está em férias ou afastamento aprovado nesta data.'];
+            }
 
             $text = sprintf(
                 "Olá %s.\nEtapa do ponto: %s (%s).\nPara registrar este ponto, compartilhe sua localização atual pelo WhatsApp e responda 1. O registro só será feito após recebermos os dois itens. A localização ficará vinculada ao ponto e visível ao RH e ao seu supervisor.\nSem resposta, nenhuma marcação será feita. Este pedido expira em %d minutos.",
@@ -192,7 +198,7 @@ function processWhatsappReply(string $chatId, string $message, ?array $location 
     try {
         $pdo->beginTransaction();
         $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Expirado' WHERE status='Aguardando' AND expires_at<=NOW()")->execute();
-        $find = $pdo->prepare("SELECT c.*,e.name FROM whatsapp_reply_confirmations c JOIN employees e ON e.id=c.employee_id WHERE c.chat_id=? AND c.status='Aguardando' AND c.expires_at>NOW() AND e.active=1 ORDER BY c.id DESC LIMIT 1 FOR UPDATE");
+        $find = $pdo->prepare("SELECT c.*,e.name FROM whatsapp_reply_confirmations c JOIN employees e ON e.id=c.employee_id WHERE c.chat_id=? AND c.status='Aguardando' AND c.expires_at>NOW() AND e.active=1 AND NOT EXISTS (SELECT 1 FROM employee_leave_requests l WHERE l.employee_id=c.employee_id AND l.status='Aprovada' AND l.starts_on<=c.work_date AND l.ends_on>=c.work_date) ORDER BY c.id DESC LIMIT 1 FOR UPDATE");
         $find->execute([$chatId]);
         $confirmation = $find->fetch();
         if (!$confirmation) {
@@ -315,7 +321,7 @@ function sendRequestToWaha(int $requestId): array {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $error;
         }
-        return ['ok' => false, 'error' => 'Funcionário inativo; solicitação cancelada.'];
+        return ['ok' => false, 'error' => 'Funcionário afastado ou desativado; solicitação cancelada.'];
     }
     if ($request['status'] !== 'Solicitado' || $request['registrado_em'] !== null) {
         return ['ok' => false, 'error' => 'A solicitação não está mais aguardando confirmação.'];

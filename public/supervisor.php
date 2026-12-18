@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/waha.php';
+require_once __DIR__ . '/../includes/hr.php';
 requireRole('supervisor');
 
 $pdo = db();
@@ -11,46 +12,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = (string)($_POST['action'] ?? '');
         if ($action === 'schedule') {
             $employeeId = (int)($_POST['employee_id'] ?? 0);
-            $employee = assertEmployeeAccess($pdo, $employeeId, $admin);
-            if (!(int)$employee['active']) throw new RuntimeException('Não é possível cadastrar escala para funcionário inativo.');
+            assertEmployeeAccess($pdo, $employeeId, $admin);
             $days = $_POST['weekdays'] ?? [];
             $times = [trim((string)($_POST['start_time'] ?? '')), trim((string)($_POST['lunch_start'] ?? '')), trim((string)($_POST['lunch_end'] ?? '')), trim((string)($_POST['end_time'] ?? ''))];
             if (!is_array($days) || !$days) throw new RuntimeException('Selecione pelo menos um dia.');
             foreach ($times as $time) if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) throw new RuntimeException('Horários inválidos.');
             if ($times[0] >= $times[1] || $times[1] >= $times[2] || $times[2] >= $times[3]) throw new RuntimeException('A ordem deve ser início, saída para almoço, volta do almoço e fim.');
-            $upsert = $pdo->prepare('INSERT INTO schedules(employee_id,weekday,start_time,lunch_start,lunch_end,end_time) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE start_time=VALUES(start_time),lunch_start=VALUES(lunch_start),lunch_end=VALUES(lunch_end),end_time=VALUES(end_time)');
-            foreach ($days as $day) {
-                $day = (int)$day;
-                if ($day >= 1 && $day <= 7) $upsert->execute([$employeeId, $day, ...$times]);
+            $lockName = acquireEmployeeAttendanceLock($pdo, $employeeId);
+            try {
+                $pdo->beginTransaction();
+                $active = $pdo->prepare('SELECT id FROM employees WHERE id=? AND supervisor_id=? AND active=1 FOR UPDATE');
+                $active->execute([$employeeId, (int)$admin['id']]);
+                if (!$active->fetchColumn()) throw new RuntimeException('Não é possível cadastrar escala para funcionário afastado ou desativado.');
+                $upsert = $pdo->prepare('INSERT INTO schedules(employee_id,weekday,start_time,lunch_start,lunch_end,end_time) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE start_time=VALUES(start_time),lunch_start=VALUES(lunch_start),lunch_end=VALUES(lunch_end),end_time=VALUES(end_time)');
+                foreach ($days as $day) {
+                    $day = (int)$day;
+                    if ($day >= 1 && $day <= 7) $upsert->execute([$employeeId, $day, ...$times]);
+                }
+                auditLog('escala_atualizada_supervisor', 'Funcionário ID ' . $employeeId);
+                $pdo->commit();
+                flash('Escala salva.');
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $error;
+            } finally {
+                releaseEmployeeAttendanceLock($pdo, $lockName);
             }
-            auditLog('escala_atualizada_supervisor', 'Funcionário ID ' . $employeeId);
-            flash('Escala salva.');
         } elseif ($action === 'manual_request') {
             $employeeId = (int)($_POST['employee_id'] ?? 0);
             $type = (string)($_POST['event_type'] ?? '');
-            $employee = assertEmployeeAccess($pdo, $employeeId, $admin);
-            if (!(int)$employee['active']) throw new RuntimeException('Funcionário inativo não recebe solicitações.');
+            assertEmployeeAccess($pdo, $employeeId, $admin);
             if (!in_array($type, ['inicio','almoco_saida','almoco_volta','fim'], true)) throw new RuntimeException('Selecione uma etapa válida.');
             $workDate = date('Y-m-d');
-            $pdo->beginTransaction();
-            $existing = $pdo->prepare('SELECT id,status,registrado_em FROM time_requests WHERE employee_id=? AND work_date=? AND event_type=? FOR UPDATE');
-            $existing->execute([$employeeId, $workDate, $type]);
-            $row = $existing->fetch();
-            if ($row && ($row['status'] === 'Ativo' || $row['registrado_em'] !== null)) throw new RuntimeException('Esta marcação já foi registrada hoje.');
-            $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND work_date=? AND event_type=? AND status='Aguardando'")
-                ->execute([$employeeId, $workDate, $type]);
-            if ($row) {
-                $requestId = (int)$row['id'];
-                $pdo->prepare("UPDATE time_requests SET status='Solicitado',token=NULL,token_expira=NULL,enviado_em=NULL,tentativas_envio=0,erro_envio=NULL,whatsapp_status='pendente',whatsapp_error=NULL,location_latitude=NULL,location_longitude=NULL,location_received_at=NULL,requested_at=NOW(),horario_previsto=NOW() WHERE id=? AND registrado_em IS NULL")
-                    ->execute([$requestId]);
-            } else {
-                $insert = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,requested_at,horario_previsto) VALUES(?,?,?,'Solicitado',NOW(),NOW())");
-                $insert->execute([$employeeId, $workDate, $type]);
-                $requestId = (int)$pdo->lastInsertId();
+            $lockName = acquireEmployeeAttendanceLock($pdo, $employeeId);
+            try {
+                $pdo->beginTransaction();
+                $active = $pdo->prepare('SELECT id FROM employees WHERE id=? AND supervisor_id=? AND active=1 FOR UPDATE');
+                $active->execute([$employeeId, (int)$admin['id']]);
+                if (!$active->fetchColumn()) throw new RuntimeException('Funcionário afastado ou desativado não recebe solicitações.');
+                if (employeeHasApprovedLeave($pdo, $employeeId, $workDate)) throw new RuntimeException('Este funcionário está em férias ou afastamento aprovado hoje.');
+                $existing = $pdo->prepare('SELECT id,status,registrado_em FROM time_requests WHERE employee_id=? AND work_date=? AND event_type=? FOR UPDATE');
+                $existing->execute([$employeeId, $workDate, $type]);
+                $row = $existing->fetch();
+                if ($row && ($row['status'] === 'Ativo' || $row['registrado_em'] !== null)) throw new RuntimeException('Esta marcação já foi registrada hoje.');
+                $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND work_date=? AND event_type=? AND status='Aguardando'")
+                    ->execute([$employeeId, $workDate, $type]);
+                if ($row) {
+                    $requestId = (int)$row['id'];
+                    $pdo->prepare("UPDATE time_requests SET status='Solicitado',token=NULL,token_expira=NULL,enviado_em=NULL,tentativas_envio=0,erro_envio=NULL,whatsapp_status='pendente',whatsapp_error=NULL,location_latitude=NULL,location_longitude=NULL,location_received_at=NULL,requested_at=NOW(),horario_previsto=NOW() WHERE id=? AND registrado_em IS NULL")
+                        ->execute([$requestId]);
+                } else {
+                    $insert = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,requested_at,horario_previsto) VALUES(?,?,?,'Solicitado',NOW(),NOW())");
+                    $insert->execute([$employeeId, $workDate, $type]);
+                    $requestId = (int)$pdo->lastInsertId();
+                }
+                auditLog('solicitacao_manual_criada_supervisor', 'Solicitação ID ' . $requestId);
+                $pdo->commit();
+                flash('Solicitação adicionada à fila de envio.');
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $error;
+            } finally {
+                releaseEmployeeAttendanceLock($pdo, $lockName);
             }
-            auditLog('solicitacao_manual_criada_supervisor', 'Solicitação ID ' . $requestId);
-            $pdo->commit();
-            flash('Solicitação adicionada à fila de envio.');
         } elseif ($action === 'test_whatsapp') {
             $employeeId = (int)($_POST['employee_id'] ?? 0);
             $type = (string)($_POST['event_type'] ?? '');
@@ -72,7 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $notice = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
-$employeesStmt = $pdo->prepare('SELECT e.id,e.name,e.phone,e.active,COUNT(s.id) AS schedule_count FROM employees e LEFT JOIN schedules s ON s.employee_id=e.id WHERE e.supervisor_id=? GROUP BY e.id ORDER BY e.name');
+$employeesStmt = $pdo->prepare('SELECT e.id,e.name,e.phone,e.active,e.employment_status,COUNT(s.id) AS schedule_count FROM employees e LEFT JOIN schedules s ON s.employee_id=e.id WHERE e.supervisor_id=? GROUP BY e.id ORDER BY e.name');
 $employeesStmt->execute([(int)$admin['id']]);
 $employees = $employeesStmt->fetchAll();
 $activeEmployees = array_values(array_filter($employees, static fn(array $employee): bool => (int)$employee['active'] === 1));
@@ -95,6 +119,7 @@ $schedules = $scheduleStmt->fetchAll();
     <a class="brand" href="supervisor.php"><span class="brand-mark smallmark">PJ</span><span>Ponto Jornada<small>PAINEL DO SUPERVISOR</small></span></a>
     <nav>
         <a href="appointments.php">Agendamentos</a>
+        <a href="timesheets.php">Jornada</a>
         <a href="report.php">Relatórios</a>
         <form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><button class="logout-link">Sair</button></form>
     </nav>
@@ -120,7 +145,7 @@ $schedules = $scheduleStmt->fetchAll();
                 <tbody>
                 <?php if (!$employees): ?><tr><td colspan="4" class="empty">Nenhum funcionário associado. Solicite ao RH que faça a associação.</td></tr><?php endif; ?>
                 <?php foreach ($employees as $employee): ?>
-                    <tr><td><?=e($employee['name'])?></td><td><?=e($employee['phone'])?></td><td><?=(int)$employee['schedule_count']?> horários</td><td><span class="badge <?=$employee['active'] ? 'green' : 'gray'?>"><?=$employee['active'] ? 'Ativo' : 'Inativo'?></span></td></tr>
+                    <tr><td><?=e($employee['name'])?></td><td><?=e($employee['phone'])?></td><td><?=(int)$employee['schedule_count']?> horários</td><td><?php $statusClass = match ($employee['employment_status']) {'Ativo' => 'green', 'Afastado' => 'amber', default => 'gray'}; ?><span class="badge <?=$statusClass?>"><?=e($employee['employment_status'])?></span></td></tr>
                 <?php endforeach; ?>
                 </tbody>
             </table>
