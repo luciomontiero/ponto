@@ -45,4 +45,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         auditLog('login_falhou');
     }
 }
-?><!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Entrar · Ponto Jornada</title><link rel="stylesheet" href="style.css"></head><body class="login-page"><main class="login-card"><div class="brand-mark">PJ</div><p class="eyebrow">GESTÃO DE JORNADA</p><h1>Entrar no sistema</h1><p class="muted">Acesse o painel administrativo.</p><?php if ($error): ?><div class="notice error"><?=e($error)?></div><?php endif; ?><form method="post"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><label>Usuário<input name="username" required autocomplete="username"></label><label>Senha<input name="password" type="password" required autocomplete="current-password"></label><button class="button primary full">Entrar</button></form><p class="small muted">Ponto Jornada · Administração</p><p><a href="employee_portal.php">Acessar portal do funcionário</a></p></main></body></html>
+?><!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Entrar · Ponto Jornada</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="login.css">
+</head>
+<body class="login-page">
+    <main class="login-layout">
+        <section class="login-intro" aria-labelledby="login-welcome">
+            <a class="login-brand" href="login.php" aria-label="Ponto Jornada, página de acesso">
+                <span class="brand-mark">PJ</span>
+                <span>Ponto Jornada<small>GESTÃO DE PESSOAS</small></span>
+            </a>
+            <div class="login-intro-copy">
+                <p class="eyebrow">SUA ROTINA, MAIS ORGANIZADA</p>
+                <h1 id="login-welcome">Pessoas e jornada em um só lugar.</h1>
+                <p>Acesse as ferramentas de gestão de jornada e RH da sua organização.</p>
+            </div>
+            <div class="login-access-list" aria-label="Áreas do sistema">
+                <div><span class="login-access-icon" aria-hidden="true">01</span><span><strong>Painel de RH</strong><small>Equipe, jornada e rotinas administrativas</small></span></div>
+                <div><span class="login-access-icon" aria-hidden="true">02</span><span><strong>Acesso de supervisão</strong><small>Acompanhamento das equipes vinculadas</small></span></div>
+                <div><span class="login-access-icon" aria-hidden="true">03</span><span><strong>Portal do funcionário</strong><small>Solicitações e informações pessoais</small></span></div>
+            </div>
+            <p class="login-intro-footer">Acesso protegido para sua equipe.</p>
+        </section>
+
+        <section class="login-card" aria-labelledby="login-title">
+            <div class="login-card-heading">
+                <p class="eyebrow">ÁREA ADMINISTRATIVA</p>
+                <h2 id="login-title">Boas-vindas</h2>
+                <p class="muted">Entre com seu usuário e senha para continuar.</p>
+            </div>
+            <?php if ($error): ?><div class="notice error" role="alert"><?=e($error)?></div><?php endif; ?>
+            <form method="post" class="login-form">
+                <input type="hidden" name="csrf" value="<?=e(csrfToken())?>">
+                <label for="username">Usuário</label>
+                <input id="username" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
+                <label for="password">Senha</label>
+                <input id="password" name="password" type="password" required autocomplete="current-password">
+                <button class="button primary full" type="submit">Entrar no sistema</button>
+            </form>
+            <div class="login-divider"><span>ou</span></div>
+            <a class="employee-login-link" href="employee_portal.php">
+                <span class="employee-login-icon" aria-hidden="true">↗</span>
+                <span><strong>Sou funcionário</strong><small>Acessar com código enviado pelo WhatsApp</small></span>
+            </a>
+            <p class="login-card-footer">Ponto Jornada <span aria-hidden="true">·</span> Acesso administrativo</p>
+        </section>
+    </main>
+</body>
+</html>

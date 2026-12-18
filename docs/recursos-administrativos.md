@@ -2,8 +2,9 @@
 
 ## Contas e permissões
 
-- Contas existentes e contas criadas com `php bin/create_admin.php` são RH e têm acesso administrativo.
-- RH cria contas de supervisor em **Supervisores** e associa cada funcionário a um supervisor principal.
+- A primeira conta de RH é criada uma única vez pelo terminal com `docker compose exec web php /var/www/html/bin/create_admin.php usuario`; informe a senha quando o terminal solicitar. Essa conta inicializa o acesso sem permitir cadastro público.
+- Depois do primeiro login, RH pode criar contas de RH ou supervisor em **Usuários e equipes**. A senha inicial deve ter pelo menos 12 caracteres e ser compartilhada diretamente com a pessoa.
+- RH associa cada funcionário a um supervisor principal. Supervisores podem gerenciar somente os funcionários associados.
 - Supervisores podem consultar relatórios, criar/alterar escalas, criar pedidos e cancelar escalas/pedidos somente dos funcionários associados.
 - Apenas RH pode cadastrar/desativar funcionários, manter o checklist documental e registrar correções manuais de ponto.
 
@@ -43,4 +44,4 @@
 
 ## Implantação
 
-As migrações `005_hr_roles_location_and_checklist.php` a `008_hr_operations.php` adicionam papéis, associação de supervisor, localização, checklist, ficha cadastral, dependentes, situações e fluxos de RH. Reconstrua os serviços `web` e `cron` para aplicar as alterações, os limites de upload e o volume privado; a inicialização executa `php bin/migrate.php`. Faça backup também do volume `employee_documents`.
+As migrações `005_hr_roles_location_and_checklist.php` a `008_hr_operations.php` adicionam papéis, associação de supervisor, localização, checklist, ficha cadastral, dependentes, situações e fluxos de RH. Para reconstruir os containers com o código atual, execute `docker compose up -d --build web cron`; a inicialização do serviço `web` executa `php bin/migrate.php`. Faça backup também do volume `employee_documents`.
