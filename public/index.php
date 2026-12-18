@@ -155,6 +155,8 @@ $employees = $pdo->query('SELECT e.*,COUNT(s.id) schedule_count FROM employees e
 $today = $pdo->prepare('SELECT r.*,e.name FROM time_requests r JOIN employees e ON e.id=r.employee_id WHERE r.work_date=? ORDER BY r.requested_at DESC');
 $today->execute([date('Y-m-d')]);
 $rows = $today->fetchAll();
+foreach ($rows as &$row) $row['origem'] = originLabel((string)$row['origem']);
+unset($row);
 $counts = ['active' => 0, 'requested' => 0];
 foreach ($rows as $row) {
     if ($row['status'] === 'Ativo') $counts['active']++;
