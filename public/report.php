@@ -26,6 +26,8 @@ $sql .= ' ORDER BY r.work_date,e.name,r.horario_previsto,r.id';
 $stmt = db()->prepare($sql);
 $stmt->execute($args);
 $rows = $stmt->fetchAll();
+foreach ($rows as &$row) $row['origem'] = originLabel((string)$row['origem']);
+unset($row);
 
 if (($_GET['download'] ?? '') === 'csv') {
     $filename = 'relatorio-ponto-' . $from . '-' . $to . '.csv';

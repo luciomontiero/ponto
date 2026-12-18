@@ -37,6 +37,7 @@ function checkCsrf(): void { if (!hash_equals((string)($_SESSION['csrf'] ?? ''),
 function flash(string $message, string $type = 'ok'): void { $_SESSION['flash'] = [$message, $type]; }
 function weekdayLabel(int $n): string { return ['','Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'][$n] ?? ''; }
 function eventLabel(string $type): string { return ['inicio'=>'Início da jornada','almoco_saida'=>'Saída para almoço','almoco_volta'=>'Volta do almoço','fim'=>'Fim da jornada'][$type] ?? $type; }
+function originLabel(string $origin): string { return ['link'=>'Link','manual'=>'Manual','whatsapp_reply'=>'WhatsApp (resposta)'][$origin] ?? $origin; }
 function clientIp(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45); }
 function auditLog(string $action, string $details = ''): void {
     $stmt = db()->prepare('INSERT INTO audit_log(usuario_id,acao,detalhes,ip,criado_em) VALUES(?,?,?,?,NOW())');

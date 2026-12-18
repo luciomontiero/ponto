@@ -38,7 +38,7 @@ Se a aplicação estiver atrás de proxy HTTPS, encaminhe o cabeçalho `X-Forwar
 - Gere relatório em tela ou CSV no painel. CSV usa UTF-8 com BOM e `;` como separador.
 - Para receber no WhatsApp o relatório dos últimos sete dias, salve o telefone do gestor no painel e envie `relatório` para a sessão WAHA.
 - Para reenfileirar uma solicitação, use o botão **Reenviar** no painel. O token anterior é invalidado.
-- O painel tem **Testar envio pelo WhatsApp**: selecione um funcionário ativo e confirme; envia uma mensagem simples sem criar marcação. A confirmação informa que a API WAHA aceitou a requisição, não que o destinatário recebeu a mensagem.
+- Em **Solicitar registro pelo WhatsApp**, selecione funcionário/telefone e etapa. A mensagem pede resposta `1`; essa resposta registra o ponto oficialmente com protocolo e origem “WhatsApp (resposta)”. Sem resposta, nenhuma marcação é criada; o pedido expira conforme `TOKEN_MINUTOS`. O botão exige confirmação porque a resposta gera um registro real.
 - Uma marcação manual exige justificativa e fica registrada em `ajustes_ponto`; o registro original confirmado não é sobrescrito nem apagado.
 - Mantenha o registro manual como plano B para indisponibilidade, perda de acesso ou recusa do WhatsApp.
 - Para parar os serviços sem apagar dados: `docker compose down`. Não use `docker compose down -v`, pois isso remove os volumes persistentes.

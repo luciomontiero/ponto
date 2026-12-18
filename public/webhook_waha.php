@@ -22,6 +22,47 @@ $payload = $event['payload'] ?? [];
 $senderChatId = trim((string)($payload['from'] ?? ''));
 $sender = preg_replace('/\D+/', '', $senderChatId);
 $message = mb_strtolower(trim((string)($payload['body'] ?? '')));
+if (($payload['fromMe'] ?? false) === true) {
+    http_response_code(202);
+    echo json_encode(['status' => 'ignored']);
+    exit;
+}
+
+if ($message === '1') {
+    try {
+        $registration = confirmWhatsappPointRequest($senderChatId);
+    } catch (Throwable $error) {
+        error_log('Falha ao confirmar marcação por resposta WAHA: ' . $error->getMessage());
+        http_response_code(500);
+        echo json_encode(['error' => 'Unable to confirm attendance']);
+        exit;
+    }
+    if ($registration === null) {
+        http_response_code(202);
+        echo json_encode(['status' => 'no_pending_confirmation']);
+        exit;
+    }
+    if ($registration['already_registered']) {
+        $reply = 'Esta etapa já estava registrada hoje; nenhum ponto duplicado foi criado.';
+        $responseStatus = 'already_registered';
+    } else {
+        $registeredAt = strtotime($registration['registered_at']);
+        $reply = sprintf(
+            'Marcação registrada: %s, %s, %s às %s. Protocolo %d.',
+            $registration['name'],
+            $registration['event'],
+            date('d/m/Y', $registeredAt),
+            date('H:i:s', $registeredAt),
+            $registration['protocol']
+        );
+        $responseStatus = 'registered';
+    }
+    $receiptSent = wahaSendText($senderChatId, $reply);
+    if (!$receiptSent['ok']) error_log('Falha ao enviar comprovante WAHA: ' . $receiptSent['error']);
+    echo json_encode(['status' => $responseStatus, 'receipt_sent' => $receiptSent['ok']]);
+    exit;
+}
+
 if (!in_array($message, ['relatório', 'relatorio'], true)) {
     http_response_code(202);
     echo json_encode(['status' => 'ignored']);
