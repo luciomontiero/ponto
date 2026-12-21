@@ -51,16 +51,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
             flash('Confirmação WhatsApp cancelada; nenhum ponto será registrado por ela.');
         } elseif ($action === 'cancel_schedule') {
-            $scheduleId = (int)($_POST['schedule_id'] ?? 0);
-            $find = $pdo->prepare('SELECT s.id,s.employee_id,e.supervisor_id FROM schedules s JOIN employees e ON e.id=s.employee_id WHERE s.id=?');
-            $find->execute([$scheduleId]);
+            if ($admin['role'] !== 'rh') throw new RuntimeException('Somente o RH pode desassociar uma escala.');
+            $employeeId = (int)($_POST['employee_id'] ?? 0);
+            $find = $pdo->prepare('SELECT e.id,e.supervisor_id,e.schedule_template_id FROM employees e WHERE e.id=?');
+            $find->execute([$employeeId]);
             $schedule = $find->fetch();
-            if (!$schedule || ($admin['role'] === 'supervisor' && (int)$schedule['supervisor_id'] !== (int)$admin['id'])) {
+            if (!$schedule || !$schedule['schedule_template_id'] || ($admin['role'] === 'supervisor' && (int)$schedule['supervisor_id'] !== (int)$admin['id'])) {
                 throw new RuntimeException('Escala não encontrada ou sem acesso.');
             }
-            $pdo->prepare('DELETE FROM schedules WHERE id=?')->execute([$scheduleId]);
-            auditLog('escala_recorrente_cancelada', 'Escala ID ' . $scheduleId . '; funcionário ID ' . $schedule['employee_id']);
-            flash('Horário recorrente removido. Solicitações já criadas devem ser canceladas separadamente.');
+            $pdo->beginTransaction();
+            cancelEmployeePendingAttendance($pdo, $employeeId);
+            $pdo->prepare('UPDATE employees SET schedule_template_id=NULL WHERE id=?')->execute([$employeeId]);
+            auditLog('escala_funcionario_desassociada', 'Funcionário ID ' . $employeeId . '; escala ID ' . $schedule['schedule_template_id'] . '; pedidos pendentes cancelados');
+            $pdo->commit();
+            flash('Escala desassociada deste funcionário e solicitações pendentes canceladas. O modelo continua disponível para a equipe.');
         } else {
             throw new RuntimeException('Ação inválida.');
         }
@@ -89,7 +93,7 @@ if ($statusFilter !== '' && !in_array($statusFilter, $validStatuses, true)) {
 }
 $scope = $admin['role'] === 'supervisor' ? ' AND e.supervisor_id=?' : '';
 $scopeArgs = $admin['role'] === 'supervisor' ? [(int)$admin['id']] : [];
-$scheduleStmt = $pdo->prepare('SELECT s.id,s.weekday,s.start_time,s.lunch_start,s.lunch_end,s.end_time,e.id AS employee_id,e.name,e.active,e.employment_status FROM schedules s JOIN employees e ON e.id=s.employee_id WHERE 1=1' . $scope . ' ORDER BY e.name,s.weekday');
+$scheduleStmt = $pdo->prepare('SELECT e.id AS employee_id,e.name,e.active,e.employment_status,e.schedule_template_id,t.name AS schedule_name,COUNT(sd.id) AS weekday_count,GROUP_CONCAT(sd.weekday ORDER BY sd.weekday) AS weekdays FROM employees e JOIN schedule_templates t ON t.id=e.schedule_template_id JOIN schedule_template_days sd ON sd.template_id=t.id WHERE 1=1' . $scope . ' GROUP BY e.id,e.name,e.active,e.employment_status,e.schedule_template_id,t.name ORDER BY e.name');
 $scheduleStmt->execute($scopeArgs);
 $schedules = $scheduleStmt->fetchAll();
 $confirmationStmt = $pdo->prepare("SELECT c.id,c.employee_id,c.work_date,c.event_type,c.created_at,c.expires_at,e.name FROM whatsapp_reply_confirmations c JOIN employees e ON e.id=c.employee_id WHERE c.status='Aguardando' AND c.expires_at>NOW()" . $scope . ' ORDER BY c.expires_at,c.id');
@@ -123,7 +127,7 @@ $panelLink = $admin['role'] === 'supervisor' ? 'supervisor.php' : 'index.php';
     <a class="brand" href="<?=e($panelLink)?>"><span class="brand-mark smallmark">PJ</span><span>Ponto Jornada<small>AGENDAMENTOS</small></span></a>
     <nav>
         <a href="<?=e($panelLink)?>">Voltar ao painel</a>
-        <?php if ($admin['role'] === 'rh'): ?><a href="supervisors.php">Supervisores</a><a href="documents.php">Documentos</a><?php endif; ?>
+        <?php if ($admin['role'] === 'rh'): ?><a href="schedules.php">Escalas</a><a href="supervisors.php">Supervisores</a><a href="documents.php">Documentos</a><?php endif; ?>
         <form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><button class="logout-link">Sair</button></form>
     </nav>
 </header>
@@ -138,24 +142,21 @@ $panelLink = $admin['role'] === 'supervisor' ? 'supervisor.php' : 'index.php';
     <?php if ($notice): ?><div class="notice <?=e($notice[1])?>"><?=e($notice[0])?></div><?php endif; ?>
     <section class="panel">
         <div class="section-head">
-            <div><p class="eyebrow">HORÁRIOS RECORRENTES</p><h2>Escalas cadastradas</h2><p class="muted">Remover uma escala impede novas solicitações para aquele dia da semana.</p></div>
+            <div><p class="eyebrow">ESCALAS ATRIBUÍDAS</p><h2>Escalas por funcionário</h2><p class="muted">Remover a associação afeta somente o funcionário; o modelo compartilhado permanece cadastrado.</p></div>
             <span class="muted"><?=count($schedules)?> horários</span>
         </div>
         <div class="table-wrap">
             <table>
-                <thead><tr><th>Funcionário</th><th>Dia</th><th>Início</th><th>Saída almoço</th><th>Volta almoço</th><th>Fim</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Funcionário</th><th>Modelo de escala</th><th>Dias da semana</th><th>Status do vínculo</th><th></th></tr></thead>
                 <tbody>
-                <?php if (!$schedules): ?><tr><td colspan="8" class="empty">Nenhuma escala cadastrada.</td></tr><?php endif; ?>
+                <?php if (!$schedules): ?><tr><td colspan="5" class="empty">Nenhuma escala atribuída.</td></tr><?php endif; ?>
                 <?php foreach ($schedules as $schedule): ?>
                     <tr>
                         <td><?=e($schedule['name'])?></td>
-                        <td><?=e(weekdayLabel((int)$schedule['weekday']))?></td>
-                        <td><?=e(substr((string)$schedule['start_time'], 0, 5))?></td>
-                        <td><?=e(substr((string)$schedule['lunch_start'], 0, 5))?></td>
-                        <td><?=e(substr((string)$schedule['lunch_end'], 0, 5))?></td>
-                        <td><?=e(substr((string)$schedule['end_time'], 0, 5))?></td>
-                        <td><?=$schedule['employment_status'] === 'Ativo' ? 'Ativa' : e($schedule['employment_status'])?></td>
-                        <td><form method="post" data-confirm="Remover este horário recorrente? Solicitações já criadas não serão removidas."><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="cancel_schedule"><input type="hidden" name="schedule_id" value="<?=(int)$schedule['id']?>"><button class="button small secondary">Cancelar escala</button></form></td>
+                        <td><?=e($schedule['schedule_name'])?></td>
+                        <td><?php foreach (explode(',', (string)$schedule['weekdays']) as $weekday): ?><span class="schedule-day-chip"><?=e(substr(weekdayLabel((int)$weekday), 0, 3))?></span><?php endforeach; ?></td>
+                        <td><?= $schedule['employment_status'] === 'Ativo' ? 'Ativa' : e($schedule['employment_status'] === 'Ferias' ? 'Férias' : $schedule['employment_status']) ?></td>
+                        <td><?php if ($admin['role'] === 'rh'): ?><form method="post" data-confirm="Desassociar a escala deste funcionário e cancelar os pedidos pendentes? O modelo continuará disponível para outros funcionários."><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="cancel_schedule"><input type="hidden" name="employee_id" value="<?=(int)$schedule['employee_id']?>"><button class="button small secondary">Desassociar</button></form><?php else: ?>—<?php endif; ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>

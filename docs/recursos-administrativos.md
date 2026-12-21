@@ -5,14 +5,15 @@
 - A primeira conta de RH é criada uma única vez pelo terminal com `docker compose exec web php /var/www/html/bin/create_admin.php usuario`; informe a senha quando o terminal solicitar. Essa conta inicializa o acesso sem permitir cadastro público.
 - Depois do primeiro login, RH pode criar contas de RH ou supervisor em **Usuários e equipes**. A senha inicial deve ter pelo menos 12 caracteres e ser compartilhada diretamente com a pessoa.
 - RH associa cada funcionário a um supervisor principal. Supervisores podem gerenciar somente os funcionários associados.
-- Supervisores podem consultar relatórios, criar/alterar escalas, criar pedidos e cancelar escalas/pedidos somente dos funcionários associados.
+- Supervisores podem consultar relatórios e escalas, criar pedidos e cancelar solicitações somente dos funcionários associados. Cadastro de modelos e associação de escalas ficam restritos ao RH.
 - Apenas RH pode cadastrar/desativar funcionários, manter o checklist documental e registrar correções manuais de ponto.
 
 ## Agendamentos e funcionários inativos
 
 - **Agendamentos** lista as escalas recorrentes, confirmações WhatsApp abertas (inclusive pedidos avulsos) e solicitações de ponto. Escalas, confirmações e pedidos ainda não registrados podem ser cancelados.
-- O cadastro possui as situações **Ativo**, **Afastado** e **Desativado**. Afastar ou desativar remove as escalas recorrentes e cancela solicitações não registradas e confirmações WhatsApp aguardando resposta; marcações concluídas são preservadas.
-- Ao reativar o funcionário, o RH precisa cadastrar novamente a escala para retomar os envios automáticos. O cron e os formulários de agendamento ignoram funcionários afastados/desativados.
+- O cadastro possui as situações **Ativo**, **Férias**, **Afastado** e **Desativado**. Para férias, informe início e fim; solicitações e confirmações pendentes são canceladas, a escala reutilizável permanece associada e o cron retoma o envio automaticamente no dia seguinte ao fim informado. Marcações concluídas são preservadas.
+- **Afastado** e **Desativado** cancelam solicitações pendentes e removem a associação à escala. Afastamento aprovado pelo portal também bloqueia os envios nas datas aprovadas.
+- Em **Escalas de trabalho**, o RH cadastra modelos semanais nomeados e os associa aos funcionários. Um modelo pode ser reutilizado por várias pessoas; a troca de vínculo cancela tarefas pendentes da escala anterior. Funcionários em férias não recebem novos jobs, mas mantêm a escala para retorno automático.
 
 ## Confirmação e localização
 
@@ -44,4 +45,4 @@
 
 ## Implantação
 
-As migrações `005_hr_roles_location_and_checklist.php` a `008_hr_operations.php` adicionam papéis, associação de supervisor, localização, checklist, ficha cadastral, dependentes, situações e fluxos de RH. Para reconstruir os containers com o código atual, execute `docker compose up -d --build web cron`; a inicialização do serviço `web` executa `php bin/migrate.php`. Faça backup também do volume `employee_documents`.
+As migrações `005_hr_roles_location_and_checklist.php` a `009_reusable_schedules_and_vacation_status.php` adicionam papéis, associação de supervisor, localização, checklist, ficha cadastral, dependentes, situações, escalas reutilizáveis e férias com retorno automático. A migração 009 preserva as escalas existentes, convertendo-as em modelos atribuídos aos funcionários atuais. Para reconstruir os containers com o código atual, execute `docker compose up -d --build web cron`; a inicialização do serviço `web` executa `php bin/migrate.php`. Faça backup também do volume `employee_documents`.

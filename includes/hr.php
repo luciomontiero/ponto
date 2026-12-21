@@ -44,14 +44,20 @@ function releaseEmployeeAttendanceLock(PDO $pdo, string $lockName): void {
     $release->execute([$lockName]);
 }
 
-function cancelEmployeeAttendance(PDO $pdo, int $employeeId): array {
+function cancelEmployeePendingAttendance(PDO $pdo, int $employeeId): array {
     $requests = $pdo->prepare("UPDATE time_requests SET status='Cancelado',token=NULL,token_expira=NULL WHERE employee_id=? AND registrado_em IS NULL AND status<>'Cancelado'");
     $requests->execute([$employeeId]);
     $confirmations = $pdo->prepare("UPDATE whatsapp_reply_confirmations SET status='Cancelado' WHERE employee_id=? AND status='Aguardando'");
     $confirmations->execute([$employeeId]);
+    return ['requests' => $requests->rowCount(), 'confirmations' => $confirmations->rowCount()];
+}
+
+function cancelEmployeeAttendance(PDO $pdo, int $employeeId): array {
+    $pending = cancelEmployeePendingAttendance($pdo, $employeeId);
     $schedules = $pdo->prepare('DELETE FROM schedules WHERE employee_id=?');
     $schedules->execute([$employeeId]);
-    return ['requests' => $requests->rowCount(), 'confirmations' => $confirmations->rowCount(), 'schedules' => $schedules->rowCount()];
+    $pdo->prepare('UPDATE employees SET schedule_template_id=NULL WHERE id=?')->execute([$employeeId]);
+    return ['requests' => $pending['requests'], 'confirmations' => $pending['confirmations'], 'schedules' => $schedules->rowCount()];
 }
 
 function employeeHasApprovedLeave(PDO $pdo, int $employeeId, string $workDate): bool {

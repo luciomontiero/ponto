@@ -18,7 +18,7 @@ $scopedEmployee = static function (int $employeeId) use ($pdo, $admin, $isRh): v
     if (!$stmt->fetchColumn()) throw new RuntimeException('Funcionário não encontrado ou sem acesso.');
 };
 $calculate = static function (int $employeeId, string $from, string $to) use ($pdo): array {
-    $scheduleStmt = $pdo->prepare('SELECT weekday,start_time,lunch_start,lunch_end,end_time FROM schedules WHERE employee_id=?');
+    $scheduleStmt = $pdo->prepare('SELECT d.weekday,d.start_time,d.lunch_start,d.lunch_end,d.end_time FROM employees e JOIN schedule_template_days d ON d.template_id=e.schedule_template_id WHERE e.id=?');
     $scheduleStmt->execute([$employeeId]);
     $schedules = [];
     foreach ($scheduleStmt->fetchAll() as $schedule) $schedules[(int)$schedule['weekday']] = $schedule;

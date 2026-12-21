@@ -26,12 +26,43 @@ try {
     $pdo = db();
     $pdo->exec('DELETE FROM employee_portal_codes WHERE expires_at < DATE_SUB(NOW(),INTERVAL 1 DAY)');
     $pdo->exec('DELETE FROM employee_portal_rate_limits WHERE window_started_at < DATE_SUB(NOW(),INTERVAL 2 DAY)');
+    $returningEmployees = $pdo->prepare("SELECT id FROM employees WHERE employment_status='Ferias' AND vacation_ends_on<CURDATE()");
+    $returningEmployees->execute();
+    foreach ($returningEmployees->fetchAll(PDO::FETCH_COLUMN) as $employeeId) {
+        $attendanceLock = acquireEmployeeAttendanceLock($pdo, (int)$employeeId, 5);
+        try {
+            $pdo->beginTransaction();
+            $employee = $pdo->prepare("SELECT employment_status,vacation_starts_on,vacation_ends_on FROM employees WHERE id=? FOR UPDATE");
+            $employee->execute([(int)$employeeId]);
+            $vacation = $employee->fetch();
+            if ($vacation && $vacation['employment_status'] === 'Ferias' && $vacation['vacation_ends_on'] < date('Y-m-d')) {
+                $pdo->prepare("UPDATE employees SET employment_status='Ativo',active=1,vacation_starts_on=NULL,vacation_ends_on=NULL WHERE id=?")
+                    ->execute([(int)$employeeId]);
+                recordEmployeeHrEvent(
+                    $pdo,
+                    (int)$employeeId,
+                    'Retorno',
+                    date('Y-m-d'),
+                    'Retorno automático de férias.',
+                    ['employment_status' => 'Ferias', 'vacation_ends_on' => $vacation['vacation_ends_on']],
+                    ['employment_status' => 'Ativo']
+                );
+                auditLog('retorno_automatico_de_ferias', 'Funcionário ID ' . (int)$employeeId);
+            }
+            $pdo->commit();
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $error;
+        } finally {
+            releaseEmployeeAttendanceLock($pdo, $attendanceLock);
+        }
+    }
     $today = date('Y-m-d');
     $weekday = (int)date('N');
     $holiday = $pdo->prepare('SELECT name FROM company_holidays WHERE holiday_date=? AND active=1 LIMIT 1');
     $holiday->execute([$today]);
     $holidayName = $holiday->fetchColumn();
-    $schedules = $pdo->prepare('SELECT e.id,e.name,s.start_time,s.lunch_start,s.lunch_end,s.end_time FROM employees e JOIN schedules s ON s.employee_id=e.id WHERE e.active=1 AND s.weekday=?');
+    $schedules = $pdo->prepare("SELECT e.id,e.name,s.start_time,s.lunch_start,s.lunch_end,s.end_time FROM employees e JOIN schedule_template_days s ON s.template_id=e.schedule_template_id WHERE e.active=1 AND e.employment_status='Ativo' AND s.weekday=?");
     $schedules->execute([$weekday]);
     $slots = ['inicio' => 'start_time', 'almoco_saida' => 'lunch_start', 'almoco_volta' => 'lunch_end', 'fim' => 'end_time'];
     $create = $pdo->prepare("INSERT INTO time_requests(employee_id,work_date,event_type,status,token,requested_at,horario_previsto) VALUES(?,?,?,'Solicitado',NULL,NOW(),?)");

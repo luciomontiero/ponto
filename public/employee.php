@@ -14,7 +14,7 @@ $states = [
     'SP' => 'São Paulo', 'SE' => 'Sergipe', 'TO' => 'Tocantins',
 ];
 $yesNo = ['1' => 'Sim', '0' => 'Não'];
-$employmentStatuses = ['Ativo' => 'Ativo', 'Afastado' => 'Afastado', 'Desativado' => 'Desativado'];
+$employmentStatuses = ['Ativo' => 'Ativo', 'Ferias' => 'Férias', 'Afastado' => 'Afastado', 'Desativado' => 'Desativado'];
 $sections = [
     'Identificação e dados pessoais' => [
         ['name' => 'name', 'label' => 'Nome completo (sem abreviações)', 'type' => 'text', 'required' => true, 'max' => 160],
@@ -145,6 +145,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save'
         $statusInput = $_POST['employment_status'] ?? ($employee['employment_status'] ?? 'Ativo');
         if (!is_scalar($statusInput) || !array_key_exists((string)$statusInput, $employmentStatuses)) throw new RuntimeException('Selecione uma situação cadastral válida.');
         $employmentStatus = (string)$statusInput;
+        $vacationStartsInput = $_POST['vacation_starts_on'] ?? '';
+        $vacationEndsInput = $_POST['vacation_ends_on'] ?? '';
+        if (!is_scalar($vacationStartsInput) || !is_scalar($vacationEndsInput)) throw new RuntimeException('Informe um período de férias válido.');
+        $vacationStartsOn = trim((string)$vacationStartsInput);
+        $vacationEndsOn = trim((string)$vacationEndsInput);
+        if ($employmentStatus === 'Ferias') {
+            foreach (['início' => $vacationStartsOn, 'fim' => $vacationEndsOn] as $label => $dateValue) {
+                $date = DateTimeImmutable::createFromFormat('!Y-m-d', $dateValue);
+                if (!$date || $date->format('Y-m-d') !== $dateValue) throw new RuntimeException('Informe a data de ' . $label . ' das férias.');
+            }
+            if ($vacationEndsOn < $vacationStartsOn) throw new RuntimeException('A data de fim das férias deve ser igual ou posterior à data de início.');
+        } else {
+            $vacationStartsOn = '';
+            $vacationEndsOn = '';
+        }
         $values = [];
         foreach ($fieldMap as $name => $field) {
             $raw = $_POST[$name] ?? '';
@@ -293,6 +308,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save'
             $saveValues = $values;
             $saveValues['employment_status'] = $employmentStatus;
             $saveValues['active'] = $employmentStatus === 'Ativo' ? 1 : 0;
+            $saveValues['vacation_starts_on'] = $vacationStartsOn !== '' ? $vacationStartsOn : null;
+            $saveValues['vacation_ends_on'] = $vacationEndsOn !== '' ? $vacationEndsOn : null;
             $saveValues['supervisor_id'] = $supervisorId > 0 ? $supervisorId : null;
             if ($employeeId === 0) {
                 $saveValues['pin_hash'] = $pin === '' ? null : password_hash($pin, PASSWORD_DEFAULT);
@@ -332,9 +349,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save'
             $pdo->prepare('UPDATE employees SET department_id=?,position_id=? WHERE id=?')
                 ->execute([$departmentId, $positionId, $employeeId]);
             ensureEmployeeDocumentChecklist($pdo, $employeeId);
-            if ($employmentStatus !== 'Ativo') cancelEmployeeAttendance($pdo, $employeeId);
+            if ($employmentStatus === 'Ferias') {
+                cancelEmployeePendingAttendance($pdo, $employeeId);
+            } elseif ($employmentStatus !== 'Ativo') {
+                cancelEmployeeAttendance($pdo, $employeeId);
+            }
 
-            $trackedFields = ['employment_status','job_title','cbo','department','hire_date','base_salary','contract_type','contract_end_date','work_schedule'];
+            $trackedFields = ['employment_status','vacation_starts_on','vacation_ends_on','job_title','cbo','department','hire_date','base_salary','contract_type','contract_end_date','work_schedule'];
             $beforeData = [];
             $afterData = [];
             foreach ($trackedFields as $trackedField) {
@@ -352,15 +373,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save'
                 $oldStatus = (string)($originalEmployee['employment_status'] ?? 'Ativo');
                 $eventType = $oldStatus !== $employmentStatus
                     ? match ($employmentStatus) {
+                        'Ferias' => 'Afastamento',
                         'Afastado' => 'Afastamento',
                         'Desativado' => 'Desligamento',
                         default => $oldStatus === 'Desativado' ? 'Recontratacao' : 'Retorno',
                     }
                     : (!empty($afterData['department']) ? 'Mudanca_departamento' : 'Alteracao_contratual');
                 $summary = $oldStatus !== $employmentStatus
-                    ? 'Situação alterada de ' . $oldStatus . ' para ' . $employmentStatus . '.'
+                    ? 'Situação alterada de ' . ($oldStatus === 'Ferias' ? 'Férias' : $oldStatus) . ' para ' . ($employmentStatus === 'Ferias' ? 'Férias' : $employmentStatus) . '.'
                     : 'Dados de vínculo atualizados pela ficha cadastral.';
-                recordEmployeeHrEvent($pdo, $employeeId, $eventType, date('Y-m-d'), $summary, $beforeData, $afterData);
+                if ($employmentStatus === 'Ferias') $summary .= ' Período: ' . $vacationStartsOn . ' a ' . $vacationEndsOn . '.';
+                $effectiveOn = $employmentStatus === 'Ferias' ? $vacationStartsOn : date('Y-m-d');
+                recordEmployeeHrEvent($pdo, $employeeId, $eventType, $effectiveOn, $summary, $beforeData, $afterData);
             }
 
             $pdo->prepare('DELETE FROM employee_dependents WHERE employee_id=?')->execute([$employeeId]);
@@ -391,10 +415,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save'
             if ($attendanceLock !== null) releaseEmployeeAttendanceLock($pdo, $attendanceLock);
         }
 
-        if ($employmentStatus !== 'Ativo') {
+        if ($employmentStatus === 'Ferias') {
+            flash('Férias cadastradas até ' . date('d/m/Y', strtotime($vacationEndsOn)) . '. Pedidos pendentes cancelados; a escala será mantida e o funcionário retornará automaticamente após o período.');
+        } elseif ($employmentStatus !== 'Ativo') {
             flash('Ficha salva. Escalas, pedidos e confirmações pendentes foram cancelados; marcações concluídas foram preservadas.');
         } elseif (($employee['employment_status'] ?? 'Ativo') !== 'Ativo') {
-            flash('Funcionário ativado. Cadastre uma nova escala para retomar os envios automáticos.' . ($pendingFiles ? ' Documento(s) enviado(s) com acesso restrito ao RH.' : ''));
+            flash('Funcionário ativado. Confira a escala associada para retomar os envios automáticos.' . ($pendingFiles ? ' Documento(s) enviado(s) com acesso restrito ao RH.' : ''));
         } else {
             flash('Ficha cadastral salva' . ($pendingFiles ? ' e documento(s) armazenado(s) com acesso restrito ao RH.' : '.'));
         }
@@ -467,12 +493,12 @@ $formData += ['active' => '1'];
 <html lang="pt-BR">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= $employeeId ? 'Editar funcionário' : 'Cadastrar funcionário' ?> · Ponto Jornada</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="admin.css"><script defer src="app.js"></script></head>
 <body>
-<header class="topbar"><a class="brand" href="index.php"><span class="brand-mark smallmark">PJ</span><span>Ponto Jornada<small>CADASTRO DE FUNCIONÁRIO</small></span></a><nav><a href="index.php">Painel RH</a><a href="hr_admin.php">Administração RH</a><a href="appointments.php">Agendamentos</a><a href="documents.php">Documentos</a><a href="supervisors.php">Supervisores</a><form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><button class="logout-link">Sair</button></form></nav></header>
+<header class="topbar"><a class="brand" href="index.php"><span class="brand-mark smallmark">PJ</span><span>Ponto Jornada<small>CADASTRO DE FUNCIONÁRIO</small></span></a><nav><a href="index.php">Painel RH</a><a href="hr_admin.php">Administração RH</a><a href="schedules.php">Escalas</a><a href="appointments.php">Agendamentos</a><a href="documents.php">Documentos</a><a href="supervisors.php">Usuários</a><form method="post" action="logout.php"><input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><button class="logout-link">Sair</button></form></nav></header>
 <main class="container">
 <section class="welcome"><div><p class="eyebrow">DADOS RESTRITOS AO RH</p><h1><?=$employeeId ? 'Editar ficha cadastral' : 'Cadastrar funcionário'?></h1><p class="muted">Preencha os dados disponíveis. Supervisores não têm acesso a esta ficha nem aos documentos.</p></div></section>
 <?php if ($notice): ?><div class="notice <?=e($notice[1])?>"><?=e($notice[0])?></div><?php endif; ?>
 <?php foreach ($errors as $error): ?><div class="notice error"><?=e($error)?></div><?php endforeach; ?>
-<form class="employee-profile-form" method="post" enctype="multipart/form-data" action="employee.php<?=$employeeId ? '?id=' . $employeeId : ''?>" data-status-confirm="Ao escolher Afastado ou Desativado, as escalas e os pedidos de ponto pendentes serão cancelados. Marcações já concluídas serão preservadas.">
+<form class="employee-profile-form" method="post" enctype="multipart/form-data" action="employee.php<?=$employeeId ? '?id=' . $employeeId : ''?>" data-status-confirm="Ao escolher Férias, Afastado ou Desativado, os pedidos pendentes de ponto serão cancelados. Férias mantém a escala e retorna automaticamente na data prevista; as demais situações removem o vínculo com a escala. Marcações já concluídas serão preservadas.">
 <input type="hidden" name="csrf" value="<?=e(csrfToken())?>"><input type="hidden" name="action" value="save"><input type="hidden" name="employee_id" value="<?=$employeeId?>">
 <?php foreach ($sections as $title => $fields): ?>
 <section class="panel profile-section"><div class="section-head"><div><p class="eyebrow">FICHA DO FUNCIONÁRIO</p><h2><?=e($title)?></h2></div></div>
@@ -495,9 +521,11 @@ $formData += ['active' => '1'];
 <?php endforeach; ?>
 <section class="panel profile-section"><div class="section-head"><div><p class="eyebrow">GESTÃO</p><h2>Vínculo e acesso</h2></div></div><div class="profile-grid">
 <label class="profile-field">Situação cadastral<select name="employment_status" required><?php $selectedStatusValue = $formData['employment_status'] ?? 'Ativo'; $selectedStatus = is_scalar($selectedStatusValue) ? (string)$selectedStatusValue : 'Ativo'; foreach ($employmentStatuses as $statusValue => $statusLabel): ?><option value="<?=e($statusValue)?>" <?=$selectedStatus === $statusValue ? 'selected' : ''?>><?=e($statusLabel)?></option><?php endforeach; ?></select></label>
+<label class="profile-field">Início das férias<input name="vacation_starts_on" type="date" value="<?=e(is_scalar($formData['vacation_starts_on'] ?? null) ? (string)$formData['vacation_starts_on'] : '')?>"><small class="muted profile-help">Obrigatório quando a situação for Férias.</small></label>
+<label class="profile-field">Fim das férias<input name="vacation_ends_on" type="date" value="<?=e(is_scalar($formData['vacation_ends_on'] ?? null) ? (string)$formData['vacation_ends_on'] : '')?>"><small class="muted profile-help">O retorno é automático no dia seguinte.</small></label>
 <label class="profile-field">Supervisor<select name="supervisor_id"><option value="">Sem supervisor associado</option><?php $selectedSupervisorValue = $_POST['supervisor_id'] ?? $employee['supervisor_id'] ?? ''; $selectedSupervisor = is_scalar($selectedSupervisorValue) ? (string)$selectedSupervisorValue : ''; foreach ($supervisors as $supervisor): ?><option value="<?=(int)$supervisor['id']?>" <?=$selectedSupervisor === (string)$supervisor['id'] ? 'selected' : ''?>><?=e($supervisor['username'])?></option><?php endforeach; ?></select></label>
 <label class="profile-field">PIN do funcionário (4 a 20 dígitos, opcional)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,20}" maxlength="20" autocomplete="new-password" value=""></label>
-</div><p class="muted profile-help">Afastado ou desativado cancela escalas e pedidos de ponto. Ao reativar, será necessário cadastrar uma nova escala.</p></section>
+</div><p class="muted profile-help">Férias cancela pedidos e confirmações pendentes, preserva a escala associada e suspende novos envios até o retorno automático. Afastado ou desativado também remove o vínculo com a escala.</p></section>
 <section class="panel profile-section"><div class="section-head"><div><p class="eyebrow">ARQUIVOS PRIVADOS</p><h2>Carregar documentos</h2><p class="muted">PDF, JPEG ou PNG; até 10 MB por arquivo e 40 MB por envio. Arquivos ficam fora da pasta pública e só o RH pode acessá-los.</p></div></div><div class="profile-grid">
 <?php foreach ($documentTypes as $type => $document): ?><label class="profile-field"><?=e($document['label'])?><input type="file" name="documents[<?=e($type)?>]" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"></label><?php endforeach; ?>
 </div></section>
